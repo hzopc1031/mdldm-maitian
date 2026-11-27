@@ -23,7 +23,10 @@ export async function assertXAccount(page, account, wait = pause) {
   throw new Error(`停止：无法确认可见登录账号为 @${account}；本次 X 未写库`);
 }
 
-export async function loginX(config, { waitLogin = false, withBrowser=withL1Browser, bind=bindConfiguredX } = {}) {
+export async function loginX(config, { waitLogin = false, manualLogin=false, withBrowser=withL1Browser, bind=bindConfiguredX } = {}) {
+  if(manualLogin){
+    const {nativeLoginX}=await import('./x-native-login.mjs');const handle=await nativeLoginX(config);bind(config,handle);reportL1Progress('identity_confirmed');console.log(`X原生登录已核验：@${handle}`);return;
+  }
   const account=config._xAccountRoute?config._xAccountRoute.handle:l1Account(config,'x'), PROFILE=account?`https://x.com/${account}`:'https://x.com/home';
   let verifiedHandle,reused=false;
   const verify=identity=>{
@@ -35,7 +38,6 @@ export async function loginX(config, { waitLogin = false, withBrowser=withL1Brow
   if (!waitLogin && !process.stdin.isTTY) throw new Error('X 登录需要交互终端');
   const timeoutMs = waitLogin ? loginTimeoutMs() : null;
   await withBrowser(config, async page => {
-    await page.watchLoginNotices?.(message=>reportL1Progress('login_notice',{message})).catch(()=>{});
   // The signed-in home is the identity entry; a public profile preview proves no login.
     // Enter the official sign-in route only when the visible page requires login.
     reportL1Progress('checking_login');

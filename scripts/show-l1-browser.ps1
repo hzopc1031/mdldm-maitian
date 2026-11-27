@@ -1,17 +1,21 @@
 param(
     [Parameter(Mandatory)][int]$BrowserPid,
     [Parameter(Mandatory)][string]$Profile,
-    [Parameter(Mandatory)][ValidateScript({($_ -ge 9340 -and $_ -le 9347) -or ($_ -ge 9410 -and $_ -lt 9500)})][int]$Port,
+    [ValidateScript({$_ -eq 0 -or ($_ -ge 9340 -and $_ -le 9347) -or ($_ -ge 9410 -and $_ -lt 9500)})][int]$Port=0,
     [Parameter(Mandatory)][string]$Binary
 )
 $ErrorActionPreference = 'Stop'
+$Profile=[IO.Path]::GetFullPath($Profile)
+$Binary=[IO.Path]::GetFullPath($Binary)
+if ($Port -eq 0 -and [IO.Path]::GetFileName([IO.Path]::GetFullPath($Profile).TrimEnd('\','/')) -notmatch '^chrome-profile-l1-x(?:-[a-f0-9]{24})?$') {throw 'L1_WINDOW_ACCOUNT_PROFILE_MISMATCH'}
 if ($Port -ge 9410 -and [IO.Path]::GetFileName([IO.Path]::GetFullPath($Profile).TrimEnd('\','/')) -notmatch '^chrome-profile-l1-x-[a-f0-9]{24}$') {
     throw 'L1_WINDOW_ACCOUNT_PROFILE_MISMATCH'
 }
 $owner = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $BrowserPid)
 if (!$owner -or $owner.ExecutablePath -ne $Binary -or
     !$owner.CommandLine.Contains('--user-data-dir=' + $Profile) -or
-    $owner.CommandLine -notmatch ('--remote-debugging-port=' + $Port + '(?:"|\s|$)')) {
+    ($Port -ne 0 -and $owner.CommandLine -notmatch ('--remote-debugging-port=' + $Port + '(?:"|\s|$)')) -or
+    ($Port -eq 0 -and $owner.CommandLine -match '--(?:remote-debugging-(?:port|pipe)|enable-automation)(?:=|\s|"|$)')) {
     throw 'L1_WINDOW_OWNER_MISMATCH'
 }
 Add-Type -TypeDefinition @'

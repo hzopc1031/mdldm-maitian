@@ -8,7 +8,6 @@ import { fileURLToPath } from 'node:url';
 import { home } from './l1-config.mjs';
 import { l1Account } from './l1-account.mjs';
 import { reportL1Progress } from './l1-progress.mjs';
-import {createXLoginNoticeObserver} from './x-login-notice.mjs';
 import {PLATFORM_IDS,platformById} from './platform-registry.mjs';
 export const pause = (min = 1800, max = 3200) => new Promise(resolve => setTimeout(resolve, min + Math.random() * (max - min)));
 export function browserProxyArgs(config, platform, env=process.env) {
@@ -56,7 +55,7 @@ export async function withL1Browser(config, fn, platform = 'xhs') {
   reportL1Progress('starting');
   const child = spawn(binary, [`--user-data-dir=${profile}`, `--remote-debugging-port=${port}`, '--remote-debugging-address=127.0.0.1', '--enable-automation', '--no-first-run', '--no-default-browser-check', '--disable-background-mode', ...(platform==='wechat'?['--restore-last-session']:['--new-window']), ...browserProxyArgs(config,platform), 'about:blank'], { stdio: 'ignore', windowsHide: false });
   let launchError, exited = false, ws, seq = 0, session, ownedTarget, verifiedOwner = false, connectionClosed = false, targetClosed = false;
-  let cancelled = false, reveal, loginNotices;
+  let cancelled = false, reveal;
   child.once('error', error => { launchError = error; });
   child.once('exit', () => { exited = true; rejectPending(); });
   const pending = new Map();
@@ -125,7 +124,6 @@ export async function withL1Browser(config, fn, platform = 'xhs') {
     });
     ws.onmessage = event => {
       const message = JSON.parse(event.data);
-      if(message.sessionId===session&&['Debugger.scriptParsed','Runtime.bindingCalled'].includes(message.method))loginNotices?.event(message.method,message.params);
       if ((message.method === 'Target.detachedFromTarget' && message.params?.sessionId === session) ||
           (message.method === 'Target.targetDestroyed' && message.params?.targetId === ownedTarget) ||
           (message.method === 'Inspector.detached' && message.sessionId === session)) {
@@ -158,11 +156,6 @@ export async function withL1Browser(config, fn, platform = 'xhs') {
     await send('Page.enable', {}, session);
     const page = {
       reusedSession: !!restored,
-      async watchLoginNotices(onNotice){
-        if(platform!=='x'||loginNotices)return;
-        loginNotices=createXLoginNoticeObserver({send:(method,params)=>send(method,params,session),onNotice});
-        await loginNotices.start();
-      },
       async bringToFront() {
         if (!verifiedOwner || cancelled) throw new Error('专用窗口未就绪');
         await send('Target.activateTarget', { targetId: target.targetId });
@@ -204,7 +197,7 @@ export async function withL1Browser(config, fn, platform = 'xhs') {
   } catch (error) {
     if (cancelled) throw new Error('已取消登录，本次未采集数据');
     throw error;
-  } finally { if(loginNotices)await loginNotices.stop().catch(()=>{});process.removeListener('SIGINT', interrupt); process.removeListener('SIGTERM', interrupt); process.removeListener('message', onControl); process.channel?.unref(); await shutdown(); }
+  } finally { process.removeListener('SIGINT', interrupt); process.removeListener('SIGTERM', interrupt); process.removeListener('message', onControl); process.channel?.unref(); await shutdown(); }
 }
 // Inspect only origin/path of this newly launched, ownership-verified browser.
 // Never extract/store authentication query parameters or attach to an editor.

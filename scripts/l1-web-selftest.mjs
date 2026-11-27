@@ -92,7 +92,7 @@ try {
   for (const [platform, port] of Object.entries({ x: 9341, xhs: 9340, wechat: 9342 })) {
     assert.equal(health.platforms[platform].port, port);
     assert.equal(health.platforms[platform].profile, path.join(folder, `chrome-profile-l1-${platform}`));
-    assert.deepEqual(planL1Action({ type: 'login', platform }), [`--login-${platform}`, '--wait-login']);
+    assert.deepEqual(planL1Action({ type: 'login', platform }), [`--login-${platform}`, '--wait-login',...(platform==='x'?['--manual-login']:[])]);
     for (const type of ['login', 'collect']) {
       const action = { type, platform, ...(type === 'collect' ? { date: '2026-11-17' } : {}) };
       assert.equal((await post(action)).code, 200);
@@ -116,6 +116,7 @@ try {
         assert.equal((await post({type:'show-login',platform})).code,200);
         assert.deepEqual(child.sent.at(-1),{type:'l1:show-window'});
         if(platform==='x'){
+          assert.equal((await post({type:'confirm-login',platform})).code,200);assert.deepEqual(child.sent.at(-1),{type:'l1:confirm-login'});
           child.emit('message',{type:'l1:progress',stage:'login_notice',message:'抱歉，目前不允许你登录。'});
           const feedback=(await request('/api/l1/status')).json().platforms.x.loginNotice;
           assert.equal(feedback.message,'抱歉，目前不允许你登录。');assert.equal(feedback.attemptStartedAt,running.platforms.x.last.startedAt);

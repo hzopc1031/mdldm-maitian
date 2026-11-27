@@ -19,17 +19,20 @@ const progressMessages = {
   discovering: '正在按指定日期查找作品', reading_posts:'正在逐篇读取作品数据', saving:'正在核对账号并保存数据',
   window_shown: '已请求显示专用登录窗口，请查看电脑桌面或任务栏',
   window_unavailable: '窗口暂未就绪，请稍后再点「显示登录窗口」',
-  cancelling: '正在取消登录并关闭本次专用窗口',
+  native_login:'请在原生Chrome自行登录；完成后关闭该窗口，再点「确认登录」',
+  native_close_required:'请先关闭该账户的原生Chrome窗口，再点「确认登录」',
+  cancelling: '正在停止本次登录等待',
 };
 export function planL1Action(action) {
   if (!action || typeof action !== 'object' || Array.isArray(action) ||
-      !['login', 'collect', 'status', 'doctor', 'sync', 'show-login', 'cancel-login'].includes(action.type) || !L1_PLATFORMS.includes(action.platform)) {
+      !['login', 'collect', 'status', 'doctor', 'sync', 'show-login', 'cancel-login','confirm-login'].includes(action.type) || !L1_PLATFORMS.includes(action.platform)) {
     throw new Error('请选择 L1 平台和登录 / 采集 / 状态操作');
   }
   const keys = action.type === 'collect' ? ['type', 'platform', 'date'] : action.type === 'sync' ? ['type', 'platform', 'id','preparationId','date'] : ['type', 'platform'];
   if(action.accountId!==undefined){if(action.platform!=='x')throw Error('账户ID仅支持X');accountId(action.accountId);keys.push('accountId');}
   if (Object.keys(action).some(key => !keys.includes(key))) throw new Error('操作包含不支持的参数');
-  if (['status', 'show-login', 'cancel-login'].includes(action.type)) return null;
+  if(action.type==='confirm-login'&&action.platform!=='x')throw Error('仅X原生登录支持手动确认');
+  if (['status', 'show-login', 'cancel-login','confirm-login'].includes(action.type)) return null;
   if (action.type === 'sync') {
     if(action.preparationId) {
       if(action.id || !/^[a-f0-9-]{36}$/.test(action.preparationId) || !action.date)throw new Error('准备记录取链接需唯一记录ID和明确发表日期');
@@ -40,7 +43,7 @@ export function planL1Action(action) {
     return ['--platform', action.platform, '--episode', action.id];
   }
   if (action.type === 'doctor') return ['--platform', action.platform];
-  return action.type === 'login' ? (['x','xhs','wechat'].includes(action.platform)?[`--login-${action.platform}`, '--wait-login']:['--login-native',action.platform,'--wait-login'])
+  return action.type === 'login' ? (action.platform==='x'?['--login-x','--wait-login','--manual-login']:['xhs','wechat'].includes(action.platform)?[`--login-${action.platform}`, '--wait-login']:['--login-native',action.platform,'--wait-login'])
     : ['--only', action.platform, '--date', validDay(action.date ?? beijingDay())];
 }
 
@@ -60,7 +63,7 @@ export function launchL1(action, { root, env = process.env, spawnChild = spawn, 
   const rec = { type: action.type, platform: action.platform,
     ...(action.accountId?{accountId:action.accountId}:{}),
     label: `${({ login: '登录', collect: '更新数据', doctor: '检查账号', sync: '按作品取链接', age:'同龄采样' })[action.type]} · ${action.platform}`,
-    startedAt: new Date().toISOString(), done: false, ok: null, tail: '',
+    startedAt: new Date().toISOString(), done: false, ok: null, tail: '',...(action.type==='login'&&action.platform==='x'?{nativeLogin:true}:{}),
     progress: { stage: 'starting', message: progressMessages.starting } };
   if (action.type==='collect') { rec.date=argv.at(-1); rec.until=rec.startedAt; argv.push('--until', rec.until); }
   if(action.accountId)argv.push('--account-id',action.accountId);
@@ -86,6 +89,7 @@ export function launchL1(action, { root, env = process.env, spawnChild = spawn, 
         const notice=cleanLoginNotice(message.message);if(notice&&notice!==rec.loginNotice?.message){rec.loginNotice={platform:'x',message:notice,observedAt:new Date().toISOString(),attemptStartedAt:rec.startedAt};save({...rec});}return;
       }
       if (finished || message?.type !== 'l1:progress' || !Object.hasOwn(progressMessages, message.stage)) return;
+      if(rec.nativeLogin&&rec.progress?.stage==='checking_login'&&['starting','browser_ready'].includes(message.stage))return;
       rec.progress = { ...(rec.progress?.deadline?{deadline:rec.progress.deadline}:{}), stage: message.stage, message: progressMessages[message.stage], at: new Date().toISOString() };
       if (message.stage === 'login_required') rec.loginState = 'logged_out';
       if (message.stage === 'checking_login' && rec.loginState === 'logged_out') delete rec.loginState;
@@ -111,7 +115,8 @@ export function controlL1(record, type) {
   if (!record || record.done || record.type !== 'login' || !child?.connected || typeof child.send !== 'function') {
     throw new Error('没有正在进行的登录，请刷新后重试');
   }
-  if (!['show-login', 'cancel-login'].includes(type)) throw new Error('不支持的登录操作');
-  child.send({ type: type === 'show-login' ? 'l1:show-window' : 'l1:cancel-login' }, () => {});
+  if (!['show-login', 'cancel-login','confirm-login'].includes(type)) throw new Error('不支持的登录操作');
+  if(type==='confirm-login'&&!record.nativeLogin)throw Error('该旧登录轮不支持确认，请结束后重新登录');
+  child.send({ type: ({'show-login':'l1:show-window','cancel-login':'l1:cancel-login','confirm-login':'l1:confirm-login'})[type] }, () => {});
   if (type === 'cancel-login') record.progress = { stage: 'cancelling', message: progressMessages.cancelling };
 }

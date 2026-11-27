@@ -5,9 +5,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import {once} from 'node:events';
+import {once,EventEmitter} from 'node:events';
+import {registerHooks} from 'node:module';
 import {spawn} from 'node:child_process';
-const supportedTests = ['unauth','invalid','home','traffic','system','prepare','prepare-flow','enabled-system','columns','columns-resize','x-accounts','x-publish-accounts','x-login-notice','comments'];
+const supportedTests = ['unauth','invalid','home','traffic','system','prepare','prepare-flow','enabled-system','columns','columns-resize','x-accounts','x-publish-accounts','x-login-notice','x-native-login','comments'];
 const tests = process.argv.length > 2 ? process.argv.slice(2) : supportedTests;
 if (tests.some(test => !supportedTests.includes(test))) throw new Error('Unknown browser acceptance scenario');
 const output=path.resolve(process.env.MAITIAN_QA_OUT || '_local-headless-accept');
@@ -31,6 +32,25 @@ saveObservation({platform:'x',account:'PeanutPair',captured_at:new Date().toISOS
 const oldObservation=new Date(Date.now()-2*864e5).toISOString();
 saveObservation({platform:'xhs',account:'TwoPeanuts',captured_at:oldObservation,source:'isolated-test',example:true,
   posts:[{id:'stale-fixture',text:'旧观测（假数据）',created_at:oldObservation,views:12}]});
+let nativeFixture={open:true,launches:0,confirms:0,cancels:0};
+if(tests.includes('x-native-login')){
+ globalThis.__maitianQaSpawn=(_binary,args)=>{
+  if(!args.includes('--manual-login')||!args.includes('--login-x'))throw Error('Unexpected fixture execution');
+  const child=new EventEmitter();child.stdout=new EventEmitter();child.stderr=new EventEmitter();child.connected=true;
+  nativeFixture.open=true;nativeFixture.launches++;
+  const progress=stage=>child.emit('message',{type:'l1:progress',stage});
+  child.send=(message,callback)=>{callback?.();queueMicrotask(()=>{
+   if(message.type==='l1:show-window')progress('window_shown');
+   else if(message.type==='l1:confirm-login'){
+    nativeFixture.confirms++;
+    if(nativeFixture.open)progress('native_close_required');
+    else {progress('checking_login');progress('identity_confirmed');child.connected=false;child.emit('close',0);}
+   }else if(message.type==='l1:cancel-login'){nativeFixture.cancels++;child.stderr.emit('data','已取消登录确认；原生窗口由本人保留或关闭');child.connected=false;child.emit('close',1);}
+  });};
+  setImmediate(()=>progress('native_login'));return child;
+ };
+ registerHooks({load(url,context,next){const result=next(url,context);return url.endsWith('/src/l1-web.mjs')?{...result,source:String(result.source).replace('spawnChild = spawn','spawnChild = globalThis.__maitianQaSpawn || spawn')}:result;}});
+}
 const {handle}=await import('../src/web.mjs');
 let current, report, columnWrites=0, accountWrites=0, publishWrites=0, fixturePost, fixtureTarget, commentWrites=0, violations=[];
 // Added only to test responses; the production HTML and handler are unchanged.
@@ -54,9 +74,28 @@ function browserChecks(test, image) {
       if(login) {login.value='isolated-render-fixture';document.querySelector('form').requestSubmit();return;}
       await wait(()=>test==='home'||test==='x-accounts'&&location.pathname==='/'?!!document.querySelector('.hero'):!!document.querySelector('.h1'));
       check(!document.body.innerText.includes('出错了：'),'no render error');
-      const expected=test==='home'||test==='x-accounts'&&sessionStorage.getItem('qa-account-home')?'/':test==='traffic'?'/p#/traffic':test==='comments'?'/p#/comments':test.endsWith('system')||test==='x-accounts'||test==='x-login-notice'?'/p#/system':'/p#/prepare';
+      const expected=test==='home'||test==='x-accounts'&&sessionStorage.getItem('qa-account-home')?'/':test==='traffic'?'/p#/traffic':test==='comments'?'/p#/comments':test.endsWith('system')||test==='x-accounts'||test==='x-login-notice'||test==='x-native-login'?'/p#/system':'/p#/prepare';
       check(location.pathname+location.hash===expected,'POST preserved route');
       if(!sessionStorage.getItem('qa-reloaded')){sessionStorage.setItem('qa-reloaded','1');location.reload();return;}
+      if(test==='x-native-login'){
+        const card=()=>document.querySelector('[data-x-account="default"]');
+        const button=type=>[...card().querySelectorAll('[data-act]')].find(b=>JSON.parse(b.dataset.act).type===type);
+        const stage=async value=>{await wait(()=>card().innerText.includes(value));};
+        if(!sessionStorage.getItem('qa-native-done')){
+          button('login').click();await wait(()=>!!button('confirm-login'));await stage('请在原生Chrome自行登录');
+          check(button('cancel-login').textContent==='停止等待','native stop wording');
+          button('confirm-login').click();await stage('请先关闭该账户');check(!!button('confirm-login'),'still awaiting closure');
+          await fetch('/__qa/native-close',{method:'POST'});button('confirm-login').click();await wait(()=>!button('confirm-login'));await stage('登录已完成');
+          button('login').click();await wait(()=>!!button('confirm-login'));await stage('请在原生Chrome自行登录');
+          button('cancel-login').click();await wait(()=>!button('confirm-login'));await stage('操作未完成');
+          sessionStorage.setItem('qa-native-done','1');location.reload();return;
+        }
+        check(!button('confirm-login')&&!button('cancel-login'),'finished controls stay removed after refresh');
+        card().querySelector('details').open=true;
+        check(card().innerText.includes('原生窗口由本人保留或关闭'),'native window retained cancellation receipt');
+        check(!sessionStorage.getItem('qa-error'),'no uncaught UI exceptions');
+        await finish(true,'原生登录→未关窗拒绝核验→关窗确认→停止等待→刷新恢复；真实HTTP/UI，执行器隔离mock');return;
+      }
       if(test==='x-login-notice'){
         await wait(()=>!!document.querySelector('[data-x-login-notice]'));
         const notices=document.querySelectorAll('[data-x-login-notice]');check(notices.length===1,'notice scoped to one account');
@@ -255,13 +294,14 @@ function browserChecks(test, image) {
   }.toString()})(${options});</script>`;
 }
 const server=http.createServer(async(req,res)=>{
+  if(req.url==='/__qa/native-close'&&current==='x-native-login'){nativeFixture.open=false;res.end('ok');return;}
   if(req.url==='/__qa/comment-dom'&&current==='comments'){res.writeHead(200,{'content-type':'text/javascript'});res.end(fs.readFileSync(path.resolve('src/x-comment-dom.mjs')));return;}
   if(req.url==='/__qa/report') {
     let body='';for await(const d of req)body+=d;
     try {const value=JSON.parse(body); report={ok:value.ok===true,detail:String(value.detail).slice(0,300),viewport:value.viewport};}catch{report={ok:false,detail:'invalid QA report'};}
     res.end('ok');return;
   }
-  if(req.url.startsWith('/api/action') || (req.method==='POST' && req.url!=='/auth' && req.url!=='/api/prep' && !(current==='comments'&&req.url==='/api/comments') && !(current==='x-publish-accounts'&&req.url==='/api/prep/posts') && !(current==='x-accounts'&&req.url==='/api/l1/x-accounts') && !(current.startsWith('columns')&&req.url==='/api/prep/columns'))) {
+  if((req.url.startsWith('/api/action')&&current!=='x-native-login') || (req.method==='POST' && req.url!=='/auth' && req.url!=='/api/prep' && !(current==='x-native-login'&&req.url==='/api/action') && !(current==='comments'&&req.url==='/api/comments') && !(current==='x-publish-accounts'&&req.url==='/api/prep/posts') && !(current==='x-accounts'&&req.url==='/api/l1/x-accounts') && !(current.startsWith('columns')&&req.url==='/api/prep/columns'))) {
     violations.push('unexpected mutation');res.writeHead(403);res.end();return;
   }
   if(current==='comments'&&req.url==='/api/comments'&&req.method==='POST'){let raw='';for await(const chunk of req)raw+=chunk;const a=JSON.parse(raw);if(a.type!=='cancel'){violations.push('unexpected comment execution');res.writeHead(403);res.end();return;}commentWrites++;req=Object.assign(Object.create(req),{[Symbol.asyncIterator]:async function*(){yield Buffer.from(raw);}});}
@@ -310,7 +350,7 @@ try {
       const {saveXLoginNotice}=await import('../src/x-login-notice.mjs');
       saveXLoginNotice(db,'default',{message:'抱歉，目前不允许你登录。'+(' 这是一段用于验证窄屏换行的隔离提示。'.repeat(10))+' <script>unsafe</script>',observedAt:new Date().toISOString(),attemptStartedAt:'2026-11-27T00:00:00Z'});
     }
-    for(const p of ['x','xhs','wechat'])config.l1[p].browserExecution=test==='enabled-system';
+    for(const p of ['x','xhs','wechat'])config.l1[p].browserExecution=test==='enabled-system'||test==='x-native-login'&&p==='x';
     if(test==='comments'){
       const at=new Date().toISOString(),actor={runtime:'codex',name:'Codex',sessionId:'offline-comments-ui'};
       for(const [n,state] of [['1','sent'],['2','unknown'],['3','queued']]){
@@ -335,7 +375,7 @@ try {
       insert.run('legacy-wechat-fixture',JSON.stringify({id:'legacy-wechat-fixture',platform:'wechat',title:'旧草稿回执（假数据）',state:'unknown',kind:'execute',evidence:{submitted:null,savedAsDraft:false}}));
       insert.run('project-x-fixture',JSON.stringify({id:'project-x-fixture',platform:'x',title:'已发布回执（假数据）',state:'published',source:{project:'AI 精选项目',column:'每日 AI 精选',category:'AI 工具',runId:'fixture-run'},publishedAt:'2026-11-21T01:00:05Z',url:'https://x.com/PeanutPair/status/456',publication:{postId:'456'}}));
     }
-    const target=test==='home'?'/':test==='traffic'?'/p#/traffic':test==='comments'?'/p#/comments':test==='unauth'||test.endsWith('system')||test==='x-accounts'||test==='x-login-notice'?'/p#/system':'/p#/prepare';
+    const target=test==='home'?'/':test==='traffic'?'/p#/traffic':test==='comments'?'/p#/comments':test==='unauth'||test.endsWith('system')||test==='x-accounts'||test==='x-login-notice'||test==='x-native-login'?'/p#/system':'/p#/prepare';
     const shot=path.join(output,test+'.png');
     const child=spawn(binary,['--headless=new','--incognito','--no-first-run','--no-default-browser-check','--disable-extensions','--disable-background-networking',
       `--window-size=${width},1800`,'--user-data-dir='+path.join(folder,'profile-'+test),'--screenshot='+shot,'--dump-dom','--timeout=18000',
@@ -345,7 +385,7 @@ try {
     const timer=setTimeout(()=>{timedOut=true;child.kill();},25000);
     const [code]=await once(child,'close');clearTimeout(timer);
     if(test==='prepare')db.prepare('DELETE FROM publish_preparations WHERE id IN (?,?)').run('legacy-wechat-fixture','project-x-fixture');
-    const writesOk=(!test.startsWith('columns')||columnWrites===2)&&(test!=='x-accounts'||accountWrites===2)&&(test!=='x-publish-accounts'||publishWrites===1)&&(test!=='comments'||commentWrites===1);
+    const writesOk=(!test.startsWith('columns')||columnWrites===2)&&(test!=='x-accounts'||accountWrites===2)&&(test!=='x-publish-accounts'||publishWrites===1)&&(test!=='comments'||commentWrites===1)&&(test!=='x-native-login'||nativeFixture.launches===2&&nativeFixture.confirms===2&&nativeFixture.cancels===1&&nativeFixture.open);
     const result={test,ok:code===0&&!timedOut&&report?.ok===true&&fs.existsSync(shot)&&writesOk,code,detail:!writesOk?`Unexpected write counts columns=${columnWrites}, accounts=${accountWrites}, comments=${commentWrites}; ${report?.detail||'no browser report'}`:report?.detail || 'browser did not confirm assertions',...(test.startsWith('columns')?{columnWrites}:{}),viewport:report?.viewport,screenshot:shot};
     evidence.results.push(result);console.log(JSON.stringify(result));
     if(test.startsWith('columns'))db.prepare('DELETE FROM publish_columns WHERE name IN (?,?)').run('AI验收栏目','AI案例库');
