@@ -56,3 +56,5 @@
 - 2026-11-27 评论回复框教训：实际X可有嵌套dialog和无status链接的预览，不能只增加等待或按外层dialog数量失败；先核真实DOM，以唯一编辑器及已验目标快照/背景精确链接核作者全文时间，提交前仍核。不因修复自动resume，真实空白框不等于实发。见evidence/comment-composer-20261127/执行记录.md。
 
 - 2026-11-27 提交后核验教训：Page.navigate超时不等于未发，也不能无事件证据认定beforeunload/代理。新评论可能早于父祖加载；保存候选并用独立自有标签等待完整关系。unknown只读type:verify可核验原ID收敛sent，绝不resume/重发；原attempts/actor保持。本条原评论已核验sent，证据evidence/comment-verification-20261127/执行记录.md。
+
+- 2026-11-27 新账户显示窗口：show-l1-browser.ps1须支持注册槽9410–9499且保留动态profile格式和PID/二进制/目录/端口校验，PS5实际参数验收不可只看Node语法；参数错误不报成暂未就绪或权限错误。X确认请求200而已解析校验提示拒绝时不猜风控原因，保留隐藏提示并停止重复尝试。详见evidence/show-account-window-20261127/执行记录.md及evidence/x-second-login-20261127/原因结论.md。

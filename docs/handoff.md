@@ -8,6 +8,9 @@
 
 ## 一句话现状
 
+**2026-11-27 23:06 X继续直接原因已查明、显示窗口已修复（Codex）**：X已解析校验errors.code明确为“抱歉，目前不允许你登录。”，HTTP200不等于校验通过，X页面未展示错误；拒绝依据未知，不断言账号错误/代理/自动化标记。已停止重复尝试，当前生活号尚未绑定。独立的显示窗口helper只允许旧9340–9347、拒绝9410缺口已修：允许9410–9499并强验动态profile格式及原归属，PS5/真实9499空白窗/三守卫/四回归通过；正式9410 show-login已window_shown，无服务重启。[原因结论](../../evidence/x-second-login-20261127/原因结论.md)，[窗口记录](../../evidence/show-account-window-20261127/执行记录.md)。
+
+
 **2026-11-27 当前代码检查点（Codex，按Liu要求先提交）**：新账户显示窗口问题已定位但尚未修复：show-l1-browser.ps1的ValidateSet只含9340–9347，实际PS5调用以ParameterArgumentValidationError拒绝9410，UI误报暂未就绪。下一步扩展注册新槽端口并保留精确PID/profile验证，做真实空白独立窗口与既有回归验收。X继续已实测jf.x.com/onboarding/web/actions/finish_knowledge_check和api.x.com/1.1/flow/viewer.json均200但不推进，确切业务原因未证实。首轮14:43:40Z正常10分钟超时；第二轮14:45:54Z窗口关闭后结束，关闭者未核实；当前未绑定。没有提交/发布任何新内容。详细证据见根evidence/x-second-login-20261127/和evidence/show-account-window-20261127/。
 
 

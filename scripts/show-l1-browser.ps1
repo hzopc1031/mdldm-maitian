@@ -1,10 +1,13 @@
 param(
     [Parameter(Mandatory)][int]$BrowserPid,
     [Parameter(Mandatory)][string]$Profile,
-    [Parameter(Mandatory)][ValidateSet(9340,9341,9342,9343,9344,9345,9346,9347)][int]$Port,
+    [Parameter(Mandatory)][ValidateScript({($_ -ge 9340 -and $_ -le 9347) -or ($_ -ge 9410 -and $_ -lt 9500)})][int]$Port,
     [Parameter(Mandatory)][string]$Binary
 )
 $ErrorActionPreference = 'Stop'
+if ($Port -ge 9410 -and [IO.Path]::GetFileName([IO.Path]::GetFullPath($Profile).TrimEnd('\','/')) -notmatch '^chrome-profile-l1-x-[a-f0-9]{24}$') {
+    throw 'L1_WINDOW_ACCOUNT_PROFILE_MISMATCH'
+}
 $owner = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $BrowserPid)
 if (!$owner -or $owner.ExecutablePath -ne $Binary -or
     !$owner.CommandLine.Contains('--user-data-dir=' + $Profile) -or
