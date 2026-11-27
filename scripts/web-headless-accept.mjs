@@ -7,7 +7,7 @@ import path from 'node:path';
 import http from 'node:http';
 import {once} from 'node:events';
 import {spawn} from 'node:child_process';
-const supportedTests = ['unauth','invalid','home','traffic','system','prepare','prepare-flow','enabled-system','columns','columns-resize','x-accounts','x-publish-accounts','comments'];
+const supportedTests = ['unauth','invalid','home','traffic','system','prepare','prepare-flow','enabled-system','columns','columns-resize','x-accounts','x-publish-accounts','x-login-notice','comments'];
 const tests = process.argv.length > 2 ? process.argv.slice(2) : supportedTests;
 if (tests.some(test => !supportedTests.includes(test))) throw new Error('Unknown browser acceptance scenario');
 const output=path.resolve(process.env.MAITIAN_QA_OUT || '_local-headless-accept');
@@ -54,9 +54,19 @@ function browserChecks(test, image) {
       if(login) {login.value='isolated-render-fixture';document.querySelector('form').requestSubmit();return;}
       await wait(()=>test==='home'||test==='x-accounts'&&location.pathname==='/'?!!document.querySelector('.hero'):!!document.querySelector('.h1'));
       check(!document.body.innerText.includes('出错了：'),'no render error');
-      const expected=test==='home'||test==='x-accounts'&&sessionStorage.getItem('qa-account-home')?'/':test==='traffic'?'/p#/traffic':test==='comments'?'/p#/comments':test.endsWith('system')||test==='x-accounts'?'/p#/system':'/p#/prepare';
+      const expected=test==='home'||test==='x-accounts'&&sessionStorage.getItem('qa-account-home')?'/':test==='traffic'?'/p#/traffic':test==='comments'?'/p#/comments':test.endsWith('system')||test==='x-accounts'||test==='x-login-notice'?'/p#/system':'/p#/prepare';
       check(location.pathname+location.hash===expected,'POST preserved route');
       if(!sessionStorage.getItem('qa-reloaded')){sessionStorage.setItem('qa-reloaded','1');location.reload();return;}
+      if(test==='x-login-notice'){
+        await wait(()=>!!document.querySelector('[data-x-login-notice]'));
+        const notices=document.querySelectorAll('[data-x-login-notice]');check(notices.length===1,'notice scoped to one account');
+        check(notices[0].getAttribute('role')==='alert'&&notices[0].innerText.includes('抱歉，目前不允许你登录。'),'original platform message visible');
+        check(notices[0].innerText.includes('此前登录'),'old notice clearly labeled');check(!notices[0].querySelector('script'),'untrusted notice escaped');
+        check(document.querySelector('[data-x-account="default"]').contains(notices[0]),'correct account owns notice');
+        const cards=[...document.querySelectorAll('[data-x-account]')];check(cards.length===2&&!cards[1].querySelector('[data-x-login-notice]'),'other account has no leaked notice');
+        check(document.documentElement.scrollWidth<=document.documentElement.clientWidth+1,'long notice wraps within constrained cards');
+        await finish(true,'X原文/时间/历史标记、刷新恢复、转义、账户隔离和长文本换行通过；仅隔离测试数据');return;
+      }
       if(test==='comments'){
         await wait(()=>document.querySelectorAll('[data-comment-record]').length===3);
         check(!!document.querySelector('a[href="/p#/comments"]'),'comment navigation present');
@@ -295,6 +305,11 @@ try {
   for(const test of tests) {
     current=test;report=null;columnWrites=0;accountWrites=0;publishWrites=0;commentWrites=0;
     config.publishPrep.browserExecution=test==='enabled-system';
+    if(test==='x-login-notice'){
+      const {createXAccount}=await import('../src/x-accounts.mjs');createXAccount(db,{label:'另一账户（无提示）'});
+      const {saveXLoginNotice}=await import('../src/x-login-notice.mjs');
+      saveXLoginNotice(db,'default',{message:'抱歉，目前不允许你登录。'+(' 这是一段用于验证窄屏换行的隔离提示。'.repeat(10))+' <script>unsafe</script>',observedAt:new Date().toISOString(),attemptStartedAt:'2026-11-27T00:00:00Z'});
+    }
     for(const p of ['x','xhs','wechat'])config.l1[p].browserExecution=test==='enabled-system';
     if(test==='comments'){
       const at=new Date().toISOString(),actor={runtime:'codex',name:'Codex',sessionId:'offline-comments-ui'};
@@ -320,7 +335,7 @@ try {
       insert.run('legacy-wechat-fixture',JSON.stringify({id:'legacy-wechat-fixture',platform:'wechat',title:'旧草稿回执（假数据）',state:'unknown',kind:'execute',evidence:{submitted:null,savedAsDraft:false}}));
       insert.run('project-x-fixture',JSON.stringify({id:'project-x-fixture',platform:'x',title:'已发布回执（假数据）',state:'published',source:{project:'AI 精选项目',column:'每日 AI 精选',category:'AI 工具',runId:'fixture-run'},publishedAt:'2026-11-21T01:00:05Z',url:'https://x.com/PeanutPair/status/456',publication:{postId:'456'}}));
     }
-    const target=test==='home'?'/':test==='traffic'?'/p#/traffic':test==='comments'?'/p#/comments':test==='unauth'||test.endsWith('system')||test==='x-accounts'?'/p#/system':'/p#/prepare';
+    const target=test==='home'?'/':test==='traffic'?'/p#/traffic':test==='comments'?'/p#/comments':test==='unauth'||test.endsWith('system')||test==='x-accounts'||test==='x-login-notice'?'/p#/system':'/p#/prepare';
     const shot=path.join(output,test+'.png');
     const child=spawn(binary,['--headless=new','--incognito','--no-first-run','--no-default-browser-check','--disable-extensions','--disable-background-networking',
       `--window-size=${width},1800`,'--user-data-dir='+path.join(folder,'profile-'+test),'--screenshot='+shot,'--dump-dom','--timeout=18000',

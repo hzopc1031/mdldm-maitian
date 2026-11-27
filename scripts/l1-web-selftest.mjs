@@ -115,6 +115,12 @@ try {
       if(type==='login') {
         assert.equal((await post({type:'show-login',platform})).code,200);
         assert.deepEqual(child.sent.at(-1),{type:'l1:show-window'});
+        if(platform==='x'){
+          child.emit('message',{type:'l1:progress',stage:'login_notice',message:'抱歉，目前不允许你登录。'});
+          const feedback=(await request('/api/l1/status')).json().platforms.x.loginNotice;
+          assert.equal(feedback.message,'抱歉，目前不允许你登录。');assert.equal(feedback.attemptStartedAt,running.platforms.x.last.startedAt);
+          assert.equal((await request('/api/l1/status')).json().platforms.x.state,'running','notice never completes or retries login');
+        }
       }
       child.stdout.emit('data', 'some key=offline-'); child.stdout.emit('data', 'test-key\n');
       child.stderr.emit('data', 'https://mp.weixin.qq.com/cgi-bin/home?token=secret-query#fragment\nCookie: session=secret-cookie\n');

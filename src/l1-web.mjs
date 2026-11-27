@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { beijingDay, validDay } from './l1-config.mjs';
 import {PLATFORM_IDS,PLATFORM_CATALOG} from './platform-registry.mjs';
 import {accountId} from './x-accounts.mjs';
+import {cleanLoginNotice} from './x-login-notice.mjs';
 
 export const L1_PLATFORMS = PLATFORM_IDS;
 export const L1_PORTS = Object.fromEntries(PLATFORM_CATALOG.map(p=>[p.id,p.port]));
@@ -81,6 +82,9 @@ export function launchL1(action, { root, env = process.env, spawnChild = spawn, 
       { cwd: root, env: { ...env, HUB_NO_WEB: '1' }, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
     activeChildren.set(rec, child);
     child.on('message', message => {
+      if(!finished&&message?.type==='l1:progress'&&message.stage==='login_notice'&&action.type==='login'&&action.platform==='x'){
+        const notice=cleanLoginNotice(message.message);if(notice&&notice!==rec.loginNotice?.message){rec.loginNotice={platform:'x',message:notice,observedAt:new Date().toISOString(),attemptStartedAt:rec.startedAt};save({...rec});}return;
+      }
       if (finished || message?.type !== 'l1:progress' || !Object.hasOwn(progressMessages, message.stage)) return;
       rec.progress = { ...(rec.progress?.deadline?{deadline:rec.progress.deadline}:{}), stage: message.stage, message: progressMessages[message.stage], at: new Date().toISOString() };
       if (message.stage === 'login_required') rec.loginState = 'logged_out';

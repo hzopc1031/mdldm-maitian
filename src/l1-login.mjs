@@ -8,12 +8,13 @@ export function loginTimeoutMs(value = process.env.L1_LOGIN_TIMEOUT_MS ?? 600000
 }
 
 // 只轮询已渲染 DOM；不刷新页面，以免打断二维码或登录流程。
-export async function waitForVisibleLogin(page, readIdentity, checkIdentity, timeoutMs) {
+export async function waitForVisibleLogin(page, readIdentity, checkIdentity, timeoutMs, {readNotice,onNotice}={}) {
   const deadline = Date.now() + timeoutMs;
   let phase;
   while (Date.now() < deadline) {
     const identity = await page.evaluate(readIdentity);
     if (checkIdentity(identity)) return identity;
+    if(readNotice&&onNotice){const notice=await page.evaluate(readNotice).catch(()=>null);if(notice)onNotice(notice);}
     const nextPhase = identity.login ? 'login_required' : 'checking_login';
     if (phase !== nextPhase) { phase=nextPhase; reportL1Progress(phase, Math.max(1,deadline-Date.now())); }
     const remaining = deadline - Date.now();

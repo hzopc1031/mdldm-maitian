@@ -58,3 +58,5 @@
 - 2026-11-27 提交后核验教训：Page.navigate超时不等于未发，也不能无事件证据认定beforeunload/代理。新评论可能早于父祖加载；保存候选并用独立自有标签等待完整关系。unknown只读type:verify可核验原ID收敛sent，绝不resume/重发；原attempts/actor保持。本条原评论已核验sent，证据evidence/comment-verification-20261127/执行记录.md。
 
 - 2026-11-27 新账户显示窗口：show-l1-browser.ps1须支持注册槽9410–9499且保留动态profile格式和PID/二进制/目录/端口校验，PS5实际参数验收不可只看Node语法；参数错误不报成暂未就绪或权限错误。X确认请求200而已解析校验提示拒绝时不猜风控原因，保留隐藏提示并停止重复尝试。详见evidence/show-account-window-20261127/执行记录.md及evidence/x-second-login-20261127/原因结论.md。
+
+- 2026-11-27 X登录提示：回传只限已解析校验错误/可见提示的脱敏原文，不读认证正文/输入/凭据，不改变手动表单、不暂停/代交。按账户及原登录轮次/时间保存，旧反馈标此前，错误不视为身份成功；诊断历史导入须原证据/原轮次核验且只变notice meta。当前实现/测试/上线证据见evidence/x-login-notice-20261127/执行记录.md，真实新登录仍由本人操作，不冒称夹具为真实站点实测。

@@ -23,6 +23,7 @@ if (process.argv[2] === '--fake-child') {
       const page = {
         async goto(url) { urls.push(url); },
         async evaluate(fn) {
+          if(fn.name==='visibleXLoginNotice')return null;
           reads++;
           if (process.env.L1_FAKE_SCENARIO === 'read-error') throw new Error('模拟 DOM 读取失败');
           const scenario = process.env.L1_FAKE_SCENARIO;

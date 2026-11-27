@@ -21,6 +21,11 @@ export function visibleXIdentity() {
   const loginRoute = /^https:\/\/x\.com\/i\/(?:flow\/login|jf\/onboarding)(?:\/|[?#]|$)/i.test(location.href);
   return { handle: handles.length === 1 ? handles[0] : null, url: location.href, login: !handles.length && (login || loginRoute) };
 }
+export function visibleXLoginNotice(){
+ if(location.origin!=='https://x.com'||!/^\/i\/(?:flow\/login|jf\/onboarding)(?:\/|$)/.test(location.pathname))return null;
+ const notices=[...document.querySelectorAll('[role="alert"],[aria-live="assertive"]')].filter(e=>e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden').map(e=>e.innerText.trim()).filter(Boolean);
+ return notices.length?notices.at(-1).slice(0,2000):null;
+}
 
 export function visibleXFollowers(account) {
   const visible = el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden'; };

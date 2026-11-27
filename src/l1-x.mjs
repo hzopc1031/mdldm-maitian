@@ -8,7 +8,7 @@ import { reportL1Progress } from './l1-progress.mjs';
 import {dayWindow, inDayWindow} from './l1-collection-window.mjs';
 import {beijingDay} from './l1-config.mjs';
 import {bindConfiguredX} from './x-accounts.mjs';
-import { visibleXIdentity, visibleXFollowers, visibleXPosts, visibleXMetricLabel, scrollXProfile, xNumber, parseXLabel, selectXPosts } from './l1-x-dom.mjs';
+import { visibleXIdentity, visibleXLoginNotice, visibleXFollowers, visibleXPosts, visibleXMetricLabel, scrollXProfile, xNumber, parseXLabel, selectXPosts } from './l1-x-dom.mjs';
 
 
 export async function assertXAccount(page, account, wait = pause) {
@@ -35,6 +35,7 @@ export async function loginX(config, { waitLogin = false, withBrowser=withL1Brow
   if (!waitLogin && !process.stdin.isTTY) throw new Error('X 登录需要交互终端');
   const timeoutMs = waitLogin ? loginTimeoutMs() : null;
   await withBrowser(config, async page => {
+    await page.watchLoginNotices?.(message=>reportL1Progress('login_notice',{message})).catch(()=>{});
   // The signed-in home is the identity entry; a public profile preview proves no login.
     // Enter the official sign-in route only when the visible page requires login.
     reportL1Progress('checking_login');
@@ -55,7 +56,7 @@ export async function loginX(config, { waitLogin = false, withBrowser=withL1Brow
       console.log(`请在专用窗口${account?'登录 @'+account:'自行登录X账户'}；自动轮询当前账号切换器，无需回车，超时 ${timeoutMs} 毫秒。`);
       await waitForVisibleLogin(page, visibleXIdentity, identity => {
         return verify(identity);
-      }, timeoutMs);
+      }, timeoutMs,{readNotice:visibleXLoginNotice,onNotice:message=>reportL1Progress('login_notice',{message})});
     } else {
       const terminal = createInterface({ input: process.stdin, output: process.stdout });
       try { await terminal.question(`请在该窗口${account?'登录 @'+account:'自行登录X账户'}。完成后回车校验并关闭专用 Chrome：`); }

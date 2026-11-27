@@ -13,6 +13,7 @@ import { createPrepService, BROWSER_BLOCK } from './publish-prep.mjs';
 import {createPostService} from './publish-posts.mjs';
 import {createCommentService} from './comment-service.mjs';
 import {executeXComment,verifyXComment} from './x-comment-executor.mjs';
+import {loginNoticeKey,saveXLoginNotice} from './x-login-notice.mjs';
 import {createCommentsHttp} from './comments-http.mjs';
 import {readPrepStatus} from './prep-status.mjs';
 import {platformRules} from './platform-rules.mjs';
@@ -140,6 +141,7 @@ export function l1Status(xAccountId='default') {
       identity = { confirmedAt: last.endedAt, account, profile };
     }
     const lastAction = active || last;
+    let loginNotice=null;if(platform==='x'){try{loginNotice=JSON.parse(getMeta(loginNoticeKey(xAccountId))||'null');}catch{}}
     const loginStatus = active?.type==='login' && active.loginState!=='logged_in'
       ? {state:active.loginState==='logged_out'?'logged_out':'checking',checkedAt:active.progress?.at}
       : {state:identity?.status || (identity?.confirmedAt?'logged_in':'unknown'),checkedAt:identity?.checkedAt || identity?.confirmedAt};
@@ -151,7 +153,7 @@ export function l1Status(xAccountId='default') {
     }
     return [platform, { account, identity, loginStatus, selected:selectedPlatforms(db).includes(platform),...(platform==='x'?{accountId:xAccountId}:{}),
       port: platform==='x'?(scoped._xAccountRoute?.port??L1_PORTS.x):L1_PORTS[platform], profile,
-      state: active ? 'running' : 'idle', last:lastAction && {...lastAction,...(collection?{collection}:{})},
+      state: active ? 'running' : 'idle', last:lastAction && {...lastAction,...(collection?{collection}:{})},...(platform==='x'?{loginNotice}:{}),
       login: '点击登录后，在电脑专用窗口完成操作；系统自动确认账号并关闭本次窗口' }];
   }));
 }
@@ -531,6 +533,7 @@ export async function handle(req, res) {
       const rec = launchL1(a, { root: ROOT, secrets: [W.key, W.widgetToken],
         save: record => {
           db.prepare('INSERT OR REPLACE INTO meta (key,value) VALUES (?,?)').run(`l1:web:${key}`, JSON.stringify(record));
+          if(a.platform==='x'&&record.loginNotice)saveXLoginNotice(db,xId,record.loginNotice);
           const confirmed = record.loginState==='logged_in' && record.progress?.stage==='identity_confirmed' || record.done && record.ok && ['login','doctor','collect'].includes(record.type);
           if (confirmed || record.loginState==='logged_out') {
             const { account, profile } = l1Status(xId)[a.platform];
