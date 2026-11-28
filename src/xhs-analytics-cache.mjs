@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { isReviewRejected, locateModerationText } from './xhs-moderation.mjs';
 
 const defaultAgeMs = 15 * 60_000;
 const xhsId = /^[a-f0-9]{24}$/i;
@@ -38,7 +39,8 @@ export function linkAnalyticsNotes(notes, publishing) {
   });
 }
 
-export function createXhsAnalyticsCache({ workspace, account, getPublished, collect, canRefresh, redactor = value => value }) {
+export function createXhsAnalyticsCache({ workspace, account, getPublished, collect, canRefresh,
+  moderationDraft = async () => null, redactor = value => value }) {
   const file = path.join(workspace, 'analytics.json');
   let currentRequest = null;
   let error = null;
@@ -77,10 +79,20 @@ export function createXhsAnalyticsCache({ workspace, account, getPublished, coll
               !sampled.accountMetrics || !Array.isArray(sampled.notes)) throw Error('创作中心数据不完整或账号不匹配');
           const { commentSample, ...snapshot } = sampled;
           const prior = load();
+          const priorDetails = new Map((prior?.notes ?? []).filter(n => n.noteId && isReviewRejected(n.status))
+            .map(n => [n.noteId, n.moderationDetail]));
+          const notes = await Promise.all(snapshot.notes.map(async note => {
+            if (!isReviewRejected(note.status)) return note;
+            const next = note.moderationDetail;
+            const moderationDetail = note.noteId && next?.noteId === note.noteId
+              ? locateModerationText(next, await moderationDraft(note.noteId))
+              : priorDetails.get(note.noteId) ?? null;
+            return { ...note, moderationDetail };
+          }));
           const entries = Object.entries(prior?.commentSamples ?? {});
           if (commentSample?.noteId) entries.push([commentSample.noteId + '|' + picked.sort,
             { ...commentSample, fetchedAt: sampled.fetchedAt }]);
-          write({ ...snapshot, defaultNoteId: (picked.noteId ? prior?.defaultNoteId : commentSample?.noteId) ?? null,
+          write({ ...snapshot, notes, defaultNoteId: (picked.noteId ? prior?.defaultNoteId : commentSample?.noteId) ?? null,
             commentSamples: Object.fromEntries(entries.slice(-80)) });
         } catch (cause) {
           error = cause.killed ? '小红书采集超时，保留上次缓存' : redactor(String(cause.message).slice(0,450));

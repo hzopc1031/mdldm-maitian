@@ -12,6 +12,7 @@ import { createXhsAnalyticsCache, linkAnalyticsNotes } from '../src/xhs-analytic
 import { findExistingXhsEditor, prepareXhsEditor } from '../src/xhs-editor-session.mjs';
 import { chromeTargetScope } from '../src/chrome-target-scope.mjs';
 import { createXhsResearchCache } from '../src/xhs-research-cache.mjs';
+import { locateModerationText } from '../src/xhs-moderation.mjs';
 
 const directory = process.env.MAITIAN_XHS_SOURCE ?? path.join(os.homedir(), 'Documents/ChatGPT/手机监控/maitian-xhs-local');
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'maitian-xhs-selftest-'));
@@ -21,6 +22,15 @@ const noteId = '0123456789abcdef01234567';
 const actor = { sessionId: 'fixture-session' };
 const tomorrow = new Date(Date.now() + 2 * 86400_000).toISOString().slice(0, 10);
 const scheduledFor = tomorrow + 'T13:14:00+08:00';
+const moderationDetail = { noteId, source: 'creator-review-dialog', capturedAt: new Date().toISOString(),
+  reason: '模拟平台原因', suggestion: null, locations: [
+    { type: 'text', excerpt: '原句', source: 'platform' },
+    { type: 'image', imageIndex: null, source: 'platform' },
+  ] };
+assert.equal(locateModerationText(moderationDetail, { title: '原句', body: '其他' }).locations[0].type, 'title');
+assert.equal(locateModerationText(moderationDetail, { title: '标题', body: '这一行有原句' }).locations[0].type, 'body');
+assert.equal(locateModerationText(moderationDetail, { title: '原句', body: '原句' }).locations[0].type, 'text');
+assert.equal(locateModerationText(moderationDetail, { title: '第1张图', body: '第2张图' }).locations[1].imageIndex, null);
 
 const editorTabs = ['a','b','c'].map(letter => ({ id: letter.repeat(32), type: 'page',
   url: 'https://creator.xiaohongshu.com/publish/publish?target=image' }));
@@ -142,6 +152,7 @@ try {
   const calls = [];
   let unconfirmed = false;
   let absent = false;
+  let review;
   const service = createXhsPublishing({ db, home, root: home, settings: { enabled: true, directory,
     publisherDirectory, legacyTasks, chromeProfile: path.join(home, 'chrome-profile-xhs'), account: 'Fixture' },
   browserRun: async (action, record, root) => {
@@ -154,6 +165,7 @@ try {
       fs.writeFileSync(path.join(root, 'program-schedule-submit-attempt.json'), '{}');
       return unconfirmed ? { error: '模拟结果未知' } : { state: 'scheduled', noteId };
     }
+    if (review !== undefined) return { state: 'review_rejected', noteId, moderationDetail: review };
     return { state: 'published', noteId, url: 'https://www.xiaohongshu.com/explore/' + noteId,
       publishedAt: new Date().toISOString(), evidence: 'creator-list-and-public-page' };
   } });
@@ -189,10 +201,21 @@ try {
   await assert.rejects(service.start({ action:'withdraw', id, digest, actor, authorizationRef:'owner deletion' }), /缺少匹配的账号/);
   assert.equal(get(id).state, 'submitted_unconfirmed');
   await assert.rejects(service.start({ action: 'submit', id, digest, actor, authorizationRef: 'fixture-approval' }), /原稿已有提交记录/);
+  review = moderationDetail;
+  await service.start({ action: 'verify', id, digest, actor });
+  await waitDone();
+  assert.equal(get(id).state, 'review_rejected');
+  assert.deepEqual(get(id).moderationDetail, moderationDetail);
+  review = null;
+  await service.start({ action: 'verify', id, digest, actor });
+  await waitDone();
+  assert.deepEqual(get(id).moderationDetail, moderationDetail);
+  review = undefined;
   await service.start({ action: 'verify', id, digest, actor });
   await waitDone();
   assert.equal(get(id).state, 'published');
-  assert.deepEqual(calls, ['preview', 'submit', 'verify']);
+  assert.equal(get(id).moderationDetail, undefined);
+  assert.deepEqual(calls, ['preview', 'submit', 'verify', 'verify', 'verify']);
   assert.match(xhsPublishingPage(service.read()), /既有模拟稿/);
   const withdraw = { action: 'withdraw', id: 'fixture-legacy', actor, authorizationRef: 'fixture owner deleted' };
   await assert.rejects(service.start({ ...withdraw, authorizationRef: undefined }), /用户授权引用/);
@@ -206,7 +229,7 @@ try {
   assert.equal(get('fixture-legacy').state, 'withdrawn');
   assert.equal((await service.start({ action: 'verify', id: 'fixture-legacy', actor })).state, 'withdrawn');
   assert.equal((await service.start(withdraw)).state, 'withdrawn');
-  assert.deepEqual(calls, ['preview', 'submit', 'verify', 'withdraw', 'withdraw']);
+  assert.deepEqual(calls, ['preview', 'submit', 'verify', 'verify', 'verify', 'withdraw', 'withdraw']);
   const released = get('duplicate-slot');
   await service.start({ action: 'preview', id: released.id, digest: released.digest, actor });
   await waitDone();
@@ -273,11 +296,14 @@ try {
   assert.deepEqual(rankComments([{ text: '未知' }, { text: '高赞条', liked: '3' }], 'top', 10).items.map(i=>i.text), ['高赞条','未知']);
   assert.equal(rankComments([{ text: '时间未知', time: null }], 'latest', 10).order, 'page-order');
   let failAnalytics = false;
+  let rejectedNotes;
   const analytics = createXhsAnalyticsCache({
     workspace: home, account: 'Fixture', canRefresh: () => true, getPublished: () => [{ id, noteId }],
+    moderationDraft: async target => target === noteId ? { title: '模拟标题', body: '正文包含原句' } : null,
     collect: async () => {
       if (failAnalytics) throw Error('Fixture read failed');
-      return { account: 'Fixture', fetchedAt: new Date().toISOString(), accountMetrics: metrics, notes,
+      return { account: 'Fixture', fetchedAt: new Date().toISOString(), accountMetrics: metrics,
+        notes: rejectedNotes ?? notes,
         commentSample: { noteId, status: 'unavailable', items: [] } };
     },
   });
@@ -294,6 +320,17 @@ try {
   const retained = analytics.read(new URLSearchParams({ noteId }));
   assert.equal(retained.fetchedAt, first.fetchedAt);
   assert.match(retained.error, /Fixture read failed/);
+  failAnalytics = false;
+  rejectedNotes = [{ ...notes[0], status: '未通过', moderationDetail }];
+  analytics.read(query);
+  await wait(0);
+  const moderated = analytics.read(new URLSearchParams()).notes[0].moderationDetail;
+  assert.equal(moderated.reason, moderationDetail.reason);
+  assert.deepEqual(moderated.locations[0], { type: 'body', source: 'draft_match', excerpt: '原句' });
+  rejectedNotes[0].moderationDetail = null;
+  analytics.read(query);
+  await wait(0);
+  assert.deepEqual(analytics.read(new URLSearchParams()).notes[0].moderationDetail, moderated);
   assert.throws(() => analytics.read(new URLSearchParams({ noteId: 'bad' })), /公开作品 ID/);
   console.log('XHS WORKBENCH PASS: frozen media, legacy slot, withdrawal, preview discard and same-slot replacement, authorization, no re-submit, analytics cache and same-ID reconciliation. Browser mocked.');
 } finally {

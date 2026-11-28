@@ -32,8 +32,8 @@ export function readManager(advance) {
     const title = card.querySelector('.note-card__title')?.textContent.trim();
     const time = card.querySelector('.note-card__time')?.textContent.trim();
     const labels = lines.filter(s => s !== title && s !== time);
-    const status = labels.find(s => /^(?:未通过|审核中|定时发布|待发布|草稿)$/.test(s)) ?? '已发布';
-    return { id, title, time, status, flags: labels.filter(s => /限流|不予推荐|仅自己可见|减少推荐/.test(s) && s.length < 100),
+    const status = labels.find(s => /^(?:未通过|审核未通过|审核中|定时发布|待发布|草稿)$/.test(s)) ?? '已发布';
+    return { id, title, time, status, flags: labels.filter(s => /限流|不予推荐|仅自己可见|减少推荐|查看修改建议|审核详情/.test(s) && s.length < 100),
       stats: [...card.querySelectorAll('.note-card__row--stats .note-card__stat')].filter(visible).map(e => e.innerText.trim()) };
   });
   const empty = !nodes.length && /暂无笔记|暂无数据|还没有笔记/.test(document.body.innerText);

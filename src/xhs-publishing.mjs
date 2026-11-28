@@ -49,7 +49,7 @@ function actor(input, action) {
   assert(typeof input?.sessionId === 'string' && input.sessionId.trim() &&
     input.sessionId.length <= 160 && !/[\x00-\x1f\x7f]/.test(input.sessionId), '请提供实际会话标识');
   assert(input.runtime === undefined || input.runtime === 'gemini' ||
-    (input.runtime === 'codex' && action === 'preview'), '请提供此操作的实际运行方');
+    (input.runtime === 'codex' && ['preview', 'verify'].includes(action)), '请提供此操作的实际运行方');
   return { runtime: input.runtime ?? 'gemini', sessionId: input.sessionId.trim() };
 }
 
@@ -60,7 +60,9 @@ function receipt(value) {
       typeof value.publishedAt === 'string' && Date.parse(value.publishedAt) <= Date.now(), '已发布回执缺少有效作品 ID、链接或时间');
   }
   return Object.fromEntries(Object.entries({ state: value.state, noteId, url: value.url,
-    publishedAt: value.publishedAt, evidence: value.evidence, verifiedAt: value.verifiedAt })
+    publishedAt: value.publishedAt, evidence: value.evidence, verifiedAt: value.verifiedAt,
+    moderationDetail: value.state === 'review_rejected' && noteId && value.moderationDetail?.noteId === noteId
+      ? value.moderationDetail : undefined })
     .filter(([, item]) => item !== undefined));
 }
 
@@ -186,6 +188,15 @@ export function createXhsPublishing({ db, home, root, settings, browserRun, reda
   const analytics = createXhsAnalyticsCache({
     workspace, account: config.account, redactor, canRefresh: () => !running && !research.busy(),
     collect: opts => run('analytics', { account: config.account, scheduledFor: '' }, JSON.stringify(opts), ''),
+    moderationDraft: async noteId => {
+      const matching = records().filter(r => r.source === 'workbench' && r.account === config.account && r.noteId === noteId);
+      if (matching.length !== 1 || !validId(matching[0].id)) return null;
+      try {
+        const { openProject, validateProject } = await load();
+        const draft = validateProject(openProject(path.join(workspace, matching[0].id)));
+        return draft.digest === matching[0].digest ? draft : null;
+      } catch { return null; }
+    },
     getPublished: () => [...records().filter(r => r.source !== 'legacy'), ...legacy()]
       .filter(r => r.account === config.account && ['published','creator_published','review_rejected','scheduled'].includes(r.state))
       .map(r => {
@@ -290,7 +301,10 @@ export function createXhsPublishing({ db, home, root, settings, browserRun, reda
           ? record.state : entry.state;
         const state = status ?? (result?.rejected ? 'review_rejected' :
           input.action === 'submit' ? 'submitted_unconfirmed' : input.action === 'preview' ? 'checked' : record.state);
-        save({ ...started, ...entry, state, error, running: null, updatedAt: nowIso(),
+        const { moderationDetail: previousDetail, ...details } = started;
+        const matchingDetail = (entry.noteId ?? record.noteId) === previousDetail?.noteId ? previousDetail : null;
+        const moderation = state === 'review_rejected' ? { moderationDetail: entry.moderationDetail ?? matchingDetail ?? null } : {};
+        save({ ...details, ...entry, ...moderation, state, error, running: null, updatedAt: nowIso(),
           operations: [...(record.operations ?? []), { ...operation, state, finishedAt: nowIso() }] });
       } catch {
         save({ ...started, state: input.action === 'submit' ? 'submitted_unconfirmed' :

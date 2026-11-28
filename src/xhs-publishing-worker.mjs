@@ -7,6 +7,7 @@ import { collectCreatorAnalytics } from './xhs-analytics.mjs';
 import { findExistingXhsEditor, originalXhsEditor, prepareXhsEditor, withXhsEditor } from './xhs-editor-session.mjs';
 import { collectXhsResearch } from './xhs-research.mjs';
 import { chromeTargetScope } from './chrome-target-scope.mjs';
+import { collectModerationDetail, locateModerationText } from './xhs-moderation.mjs';
 
 function verifyChromeOwner(profile) {
   const rows = execFileSync('/usr/sbin/lsof', ['-nP', '-iTCP:9333', '-sTCP:LISTEN', '-Fpnc'],
@@ -112,7 +113,11 @@ async function run(operation, directory, taskRoot, digest, account, schedule, pr
     tab = await shim.chrome.tabs.create({ url: 'https://creator.xiaohongshu.com/new/note-manager', active: true });
     const rows = await publishing.readAllRows(cdp, tab.id, account, candidate.title,
       { requireComplete: false, noteId: attempt.noteId });
-    if (publishing.isRejectedSchedule(rows)) return { state: 'review_rejected', noteId: rows[0].noteId };
+    if (publishing.isRejectedSchedule(rows)) {
+      const { noteId, title } = rows[0];
+      const detail = await collectModerationDetail(cdp, tab.id, account, { noteId, title: title || candidate.title });
+      return { state: 'review_rejected', noteId, moderationDetail: locateModerationText(detail, candidate) };
+    }
     if (publishing.isConfirmedSchedule(rows, attempt.displayed)) return { state: 'scheduled', noteId: rows[0].noteId };
     return { state: 'submitted_unconfirmed' };
   } finally {

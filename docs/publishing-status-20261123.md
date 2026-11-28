@@ -114,3 +114,7 @@ unknown实为已发2126313854116474963。修复独立核验标签、候选落盘
 ## 2026-11-28 小红书释放未提交预览
 
 `POST /api/xhs/publishing` 增加 `discard`，同原 ID 与摘要将仅预览的稿件标为 `preview_discarded`。同档替换稿按现有预览和提交步骤执行。见 [Gemini Neon 接手手册](xhs-gemini-handoff.md)。
+
+## 2026-11-29 小红书审核详情回读
+
+`verify` 和创作数据刷新按原作品 ID 读取创作中心的审核原因、建议和涉及位置，分别写入发布记录和数据记录的 `moderationDetail`。见 [Gemini Neon 接手手册](xhs-gemini-handoff.md)。

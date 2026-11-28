@@ -2,6 +2,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { collectManager, creatorOrigin, manager, waitForCreator } from './xhs-creator-dom.mjs';
 import { parseVisibleNumber } from './l1-xhs-dom.mjs';
 import { collectPublicCommentSample } from './xhs-research.mjs';
+import { collectModerationDetail, isReviewRejected } from './xhs-moderation.mjs';
 export { rankComments } from './xhs-public-note.mjs';
 
 const contentPage = '/statistics/data-analysis';
@@ -107,7 +108,7 @@ export function joinCreatorNotes(managerRows, analysisRows) {
   });
   const analyticsOnly = [...tables.entries()].filter(([key, row]) => row && !counts.has(key)).map(([, match]) =>
     metricNote({ id: null, title: match.title, time: match.time, status:
-      match.labels.find(label => /^(?:未通过|审核中|定时发布|待发布|草稿)$/.test(label)) ?? '未知',
+      match.labels.find(label => /^(?:未通过|审核未通过|审核中|定时发布|待发布|草稿)$/.test(label)) ?? '未知',
       stats: [], flags: [] }, match));
   return [...present,...analyticsOnly].sort((a,b) => (b.platformTime ?? '').localeCompare(a.platformTime ?? ''));
 }
@@ -126,6 +127,7 @@ function metricNote(row, match) {
   }));
   return { noteId: row.id, title: row.title ?? null, platformTime: row.time ?? null, status: row.status,
     moderationFlags: [...new Set([...row.flags, ...(match?.labels ?? []).filter(label => /限流|不予推荐|仅自己可见|减少推荐|查看修改建议/.test(label))])],
+    ...(isReviewRejected(row.status) ? { moderationDetail: row.moderationDetail ?? null } : {}),
     ...stats, metricSource: match ? 'creator-content-analysis' : Object.keys(fallback).length ? 'creator-note-manager' : null };
 }
 
@@ -154,7 +156,13 @@ export async function collectCreatorAnalytics({ shim, cdp }, account, options) {
       }
       throw Error('账号首页未读到粉丝、获赞收藏及近 7 日周期');
     });
-    const managed = await withTab(shim, manager, tab => collectManager(cdp, tab, account, { allowPartial: true }));
+    const managed = await withTab(shim, manager, async tab => {
+      const snapshot = await collectManager(cdp, tab, account, { allowPartial: true });
+      for (const row of snapshot.rows.filter(row => isReviewRejected(row.status))) {
+        row.moderationDetail = await collectModerationDetail(cdp, tab, account, { noteId: row.id, title: row.title });
+      }
+      return snapshot;
+    });
     const managerRows = managed.rows;
     const content = await withTab(shim, creatorOrigin + contentPage, async tab => {
       await waitForCreator(cdp, tab, account, contentPage);

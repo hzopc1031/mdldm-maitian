@@ -35,6 +35,7 @@ curl --fail-with-body -sS "$base/api/xhs/publishing" \
 - `verify` 接受 `id,digest,actor`。核对历史记录时传该旧 `id` 和 `actor` 即可。它读取原提交凭证和平台状态。旧稿已有定时、状态待查或审核未通过时查原记录，避免重新提交与重建。
 - 用户在平台手动删除了已定时的笔记时，传 `{"action":"withdraw","id":"原稿ID","actor":{"sessionId":"本次会话"},"authorizationRef":"用户确认已删除的指令引用"}`。新版麦田稿件另带原摘要 `digest`。等工作完成后读回原 ID，只有两次独立完整列表都确认原作品 ID 不存在时才出现 `withdrawn` 并释放档期。原笔记仍存在、账号不符、平台超时或分页不完整时，原定时占用继续保留。
 - `submitted_unconfirmed` 要继续查原记录。`review_rejected` 要保存具体审核提示并报给用户。`creator_published` 是创作中心已发布但匿名公开页待核验，`published` 是另有公开页证据。旧账本中已经记为发布的状态带有 `source:legacy`。
+- `verify` 发现退审时会打开原作品的审核详情。完成后从 `GET /api/xhs/publishing?id=原ID` 的 `record.moderationDetail` 读平台原因、建议和位置。它包含 `noteId`、`capturedAt`、`reason`、`suggestion` 和 `locations`。位置类型为 `title`、`body`、`text` 或 `image`，文本带平台给出的 `excerpt`。仅当摘录在同一份固化原稿的标题或正文中能唯一定位时，标记 `source:draft_match`。平台只给出违规图片缩略图时，`imageIndex` 为 `null`，图序按明确标注的一基序号记录。
 
 遇到登录、扫码或平台页面变更时，把原 ID 和状态回报给用户，由本人完成验证。用户的登录信息保留在专用浏览器。终端访问失败时先判断是否在 Mac 本机，浏览器失败后检查原窗口与提交回执。现有的旧 Codex 出稿计划与未来 Gemini 执行权限分别管理。
 
@@ -43,6 +44,7 @@ curl --fail-with-body -sS "$base/api/xhs/publishing" \
 ## 只读创作数据
 
 - `GET /api/xhs/analytics` 读取最近一次本地缓存。`GET /api/xhs/analytics?refresh=1` 发起一次只读采集，返回 HTTP 202 时用普通 GET 轮询 `refreshing`。采集失败保留上次数据，查看 `error` 和 `fetchedAt`。缓存超过 15 分钟标为 `stale`。
+- 创作数据刷新也会读审核详情，写在退审记录的 `notes[].moderationDetail`。详情暂不可读时保留同作品上次成功回读的详情及其时间，首次未读到则为 `null`。
 - `accountMetrics` 提供粉丝总数、总获赞与收藏、近 7 日净增粉和主页访客及页面统计周期。笔记列表按原 `noteId` 关联发布 ID，缺少 ID 时要求唯一的标题和平台时间分钟都一致。曝光、观看、封面 CTR、点赞、评论、收藏、分享、单篇涨粉、人均观看秒数来自创作中心内容分析。CTR 单位是百分数，例如 `7.1` 表示 7.1%。没读到的数字为 `null`。`moderationFlags` 只记录可见的平台提示，空数组表示页面未显示相应提示。`contentCoverage` 给出内容分析表读到的条数和平台总数。`managerCoverage` 单独标记笔记管理读取是否完整。管理列表暂时缺页时，仍可返回内容分析表的指标。缺稳定标识的作品保留 `noteId:null`。
 - `GET /api/xhs/analytics?refresh=1&noteId=作品ID&sort=top&limit=10` 刷新单篇评论样本，`sort` 还可设 `latest`，`limit` 可设 10–20。普通 GET 轮询时沿用 `noteId`、`sort` 和 `limit`。麦田按标题从站内搜索打开原作品 ID，核对详情标题后读取可见评论。高赞样本也出现在该篇的 `topComments`。评论状态为 `ok`、`empty` 或 `unavailable` 等。样本按可读点赞数或时间排序，只有页面顺序时标为 `page-order`，有部分已知数值时标为 `top-known` 或 `latest-known`。
 
