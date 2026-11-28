@@ -1,12 +1,12 @@
 # 麦田全功能实测台账
 
-Liu于2026-11-28明确要求所有功能实际测试，逐项留步骤、实际结果和证据，后续用本文复核。当前执行人Codex，会话01a205f3-3296-7510-8105-ad4e4d268422。正在测试，**没有宣称全平台验收通过**。
+Liu于2026-11-28要求工作台功能逐项实测、留步骤和原始证据。执行人 Codex，会话 `01a205f3-3296-7510-8105-ad4e4d268422`。表格是截至 11 月 29 日的验收状态，未通过和未执行的操作继续挂在原项。
 
 证据根：`../../evidence/full-acceptance-20261128/`；本次采集卡顿专项：`../../evidence/x-collection-stall-20261128/`。
 
 状态：待测 / 执行中 / 通过 / 失败 / 待本人条件。层级分别记录生产真实页面、隔离真实浏览器、离线回归、平台真实操作；离线或模拟发送不得计为真实平台提交成功。每项必须有测试时间、代码版本、步骤、预期、实际和证据路径，不能只写PASS。
 
-## 当前阶段（2026-11-28 23:49）
+## 第一阶段（2026-11-28 23:49 的历史快照）
 
 - 原始失败不删除：39组首轮33过/6失败，桌面首轮也有失败，见 `selftests/`、`desktop/` 和 `desktop-isolated/`。旧手工发布表单已改为只读AI接入页，旧分类已删除；测试按现行契约重写，有说明而不是删掉失败断言冒充修好。
 - 已修复：后台smooth滚动不动；后台隐藏标签中X仍停止渲染，需使用本轮独立窗口；连续8轮无新内容明确停止；总时限10分钟；按钮不再把采集写成核验；错误摘要直接显示。前台真实18篇采集成功；切到其他独立窗口后真实Peanut18篇、Suki2篇成功，`x-collection-stall-20261128/independent-window-result.json`含逐轮进度、实际时长、原回执。
@@ -16,27 +16,51 @@ Liu于2026-11-28明确要求所有功能实际测试，逐项留步骤、实际�
 - 新发现并修复：公众号底层prepCommand未显式拒绝publish（上层此前已拒绝），补强边界；只读发布状态页丢失原帖入口，添加仅限published且严格白名单的原帖链接。
 - 当前已部署PID25240，备份 `hub-before-20261128-234423-560.db`；本轮尚未全部结束，公开发送/评论、未登录平台与真正午夜触发仍未标通过。
 
+## 2026-11-29 00:06新增真实结果（前一阶段之后）
+
+- 正式界面鼠标实测完成：Peanut与Suki各自“检查登录”及“更新数据”均成功；原图和每条任务startedAt/endedAt/逐轮进度在 `live-ui/results.json`，14次导航原图以及8次动作运行/结束原图均保留。小红书和公众号的实际采集仍失败，原始错误也写入同一JSON，不纳入成功。
+- 复制AI指令的实际写入与读回通过；原始字节不同是Windows剪贴板CRLF差异，只归一化换行后全文一致，原字节长度/哈希均保留于 `live-extras/results.json`。两号实际切换与刷新后选择一致也通过。
+- 真实本机Codex改稿通过，原稿 `c71490c5-6101-4d1f-8085-f214e7515441`，已建稿→generate→完整结果读回→规则检查→ZIP下载（21520字节）。`manuscript/`存请求步骤、生成记录、ZIP；先前业务忙的409单独保留，未重复建稿。
+- **POST-01真实图文草稿曾失败**：上述Peanut原稿准备ID `89e6e6d0-4ee1-4fc4-bb7b-967a13c143e0` 状态unknown，仅1次draft动作，未保存/发布、未重跑。实际X中文按钮为“移除媒体”，旧代码只认英文；另把0%的零宽导航条当忙。已补适配并以原编辑页只读验证完整文字/表情/1图/移除按钮/busy均正确，`strict-readback-fixed.json`为ready:true；**不把只读读回算已经保存草稿**。
+- 新增负例 `x-editor-readback-selftest` 验证中文标签/空闲条通过，错字、未载入图片、编辑按钮冒充移除、非零进度、附件上传0%、明确aria-busy均拒绝。原39组之外这组与既有发表回归/三组规定回归通过。
+- **独立Suki双图案例也出现unknown**：原稿 `edf1ae4c-a307-4019-a46c-c0b1a07992e5`，准备 `6a52c0ea-871a-47b5-b428-34c03bd4a589`，一次draft动作，原文不同、2张图，不是重跑Peanut原稿。正文和两图严格读回通过，进入save-draft后Runtime.evaluate超时；实际是否保存正在独立只读核对。原错误、阶段/targetId、前后原图在 `suki-multimedia-draft/` 与其准备目录，**未记通过、未重跑或发布**。
+- SCH-01首次实际执行尚未确认：00:02:42与00:04:10调度数据库只读结果均last_run_at:null/runs为空，next_run_at继续后移，名义仍00:00。此项未记通过；当前会话持续运行，依赖聊天的形式可能影响调度，已请求Liu选择是否改为独立定时。原始数据 `midnight-dispatch*.json`。没有手工采集冒充定时触发。
+- 最新部署PID27888，备份 `hub-before-20261129-000225-424.db`；原unknown锁和实际记录不修改。阶段修复已提交 `12d1a91`，编辑器中文适配待本阶段提交。全功能验收仍未全部完成。
+
 | ID | 功能与主要步骤 | 当前结果 | 验收证据/缺口 |
 | --- | --- | --- | --- |
-| COL-01 | Peanut点击更新今日数据；前台与后台标签均须滚动、结束并回显 | **失败已复现，修复中** | 原任务23:15–23:20到120轮失败；后台smooth位置不变，instant能移动；专项original-failed.json、scroll-proof.json |
-| COL-02 | Suki独立账户采集，不串号 | 待测本轮 | 旧11/27采集通过不替代本轮 |
-| COL-03 | 小红书身份核验、按日采集、失效报错 | 待测本轮 | 上轮未核实登录，不算成功 |
-| COL-04 | 公众号身份核验、按日采集、失效报错 | 待测本轮 | 上轮未核实登录，不算成功 |
-| COL-05 | 空列表、停滞、慢页面超时、错误展示、刷新恢复 | 执行中 | 修复与新增负例待验收 |
-| ACC-01 | 两个X账户的实际/home身份与路由、账户切换 | 待测 | 不以公开资料页证明已登录 |
-| ACC-02 | 新增用户账户、显示原生登录窗口、确认/取消/冲突 | 待测 | 新账户认证须本人完成；隔离空白窗口和真实平台认证分别标记 |
-| COLM-01 | 栏目新增、改名、刷新、重复名与无效输入 | 待测 | 隔离真实浏览器操作，不污染正式栏目 |
-| POST-01 | 建稿→生成→编辑→选账户→检查→填写/草稿→回执 | 待测 | 真实页面操作与平台草稿分开记录 |
+| COL-01 | 正式「账号与采集」点击 Peanut 更新，预期结束并回显；另切到其他窗口验证 | **真实通过，18篇** | [鼠标操作和逐轮回执](../../evidence/full-acceptance-20261128/live-ui/results.json)；[切窗结果](../../evidence/x-collection-stall-20261128/independent-window-result.json) |
+| COL-02 | 同上，用 Suki 查看账号和日期 | **真实通过，2篇** | 同 COL-01，回执分别绑定两个账号 |
+| COL-03 | 正式页点击小红书采集，预期核准 TwoPeanuts 后写入 | **真实失败，未核实账号** | [原始错误和截图](../../evidence/full-acceptance-20261128/live-ui/results.json)；需本人核对专用窗口，无法仅凭该错误断定会话过期 |
+| COL-04 | 正式页点击公众号采集，预期核准公众号后写入 | **真实失败，未核实账号** | 同上，实际报无法确认预期公众号已登录 |
+| COL-05 | 切走后台标签，预期能继续或明确失败；刷新后保留真实状态 | **停滞真实复现并显示错误，10分钟总时限有隔离验证** | [原失败](../../evidence/x-collection-stall-20261128/original-failed.json)、[滚动数据](../../evidence/x-collection-stall-20261128/scroll-proof.json)、[隐藏标签复测](../../evidence/x-collection-stall-20261128/hidden-tab-failed.json)、[进度回归](../../evidence/full-acceptance-20261128/selftests-workbench-scheduler/l1-collection-progress-selftest.mjs.log) |
+| ACC-01 | 两个X账户点检查、切换后刷新，检查身份和数据归属 | **真实通过** | [登录回执](../../evidence/full-acceptance-20261128/live-ui/results.json)、[切换及刷新](../../evidence/full-acceptance-20261128/live-extras/results.json) |
+| ACC-02 | 新增槽、显示原生登录窗口、确认/取消、身份冲突 | **隔离 Chrome 通过；本轮无新账号完成平台认证** | [隔离场景](../../evidence/full-acceptance-20261128/desktop-current/results.json)、[实际空白窗口日志](../../evidence/full-acceptance-20261128/browser-retest-workbench-scheduler/results.json) |
+| COLM-01 | 新增栏目、改名、调整窗口、刷新，再验证重复名与无效输入 | **隔离 Chrome / HTTP 通过** | [桌面截图/写入次数](../../evidence/full-acceptance-20261128/desktop-current/results.json)、[窄屏](../../evidence/full-acceptance-20261128/narrow-current/results.json)、[校验](../../evidence/full-acceptance-20261128/selftests-workbench-scheduler/prep-columns-selftest.mjs.log) |
+| POST-01 | 建稿→生成→检查→ZIP→两号图文草稿 | **生成与导出真实通过；Peanut 未完成保存；Suki 草稿箱有原稿，重开两图齐全，麦田原回执仍待确认** | [生成回执](../../evidence/full-acceptance-20261128/manuscript/results.json)、[Peanut单图](../../evidence/full-acceptance-20261128/manuscript/draft-record.json)、[Suki列表全文](../../evidence/full-acceptance-20261128/suki-multimedia-draft/saved-list-retest.json)、[原稿重开截图](../../evidence/full-acceptance-20261128/suki-multimedia-draft/original-draft-proof.png) |
 | POST-02 | X发帖最终提交、公开作者/全文/配图/时间核验 | 待验收 | 本轮不以历史已发记录或模拟发送冒充新实发；需具体测试稿和当次提交授权 |
 | POST-03 | 小红书图文填写/最终提交 | 待本人条件 | 专用账户当前未核实登录，最终提交须具体稿件授权 |
 | POST-04 | 公众号图文存草稿与读回 | 待本人条件 | 仅存草稿；专用账户当前未核实登录 |
-| COM-01 | AI指令复制、选账户、原帖/评论目标、入队、状态/错误 | 待测 | 浏览器操作、真实API和最终公开发送分别记录 |
+| COM-01 | 复制AI指令、选账户、核对原帖和评论目标、状态及错误 | **正式复制通过，评论入队在隔离服务通过** | [剪贴板读回](../../evidence/full-acceptance-20261128/live-extras/results.json)、[评论回归](../../evidence/full-acceptance-20261128/selftests-workbench-scheduler/comments-selftest.mjs.log) |
 | COM-02 | 真实评论提交及父评论/原帖/正文/作者核验 | 待验收 | 同POST-02，不用历史回执充当新实发；unknown只读核对不重发 |
-| DATA-01 | 总览、数据统计、粉丝、当日/历史口径、空与未知 | 待测 | 生产HTTP/页面与SQLite实测数据逐项对照 |
-| NAV-01 | 全部导航、首页、发布、评论、日历、作品库、系统、深链 | 待测 | 桌面与窄屏真实浏览器，记录JS/HTTP错误 |
-| API-01 | API参数、同源/鉴权、账户隔离、并发互斥、防重 | 待测 | 真实本地HTTP隔离数据；不写正式测试业务记录 |
-| SCH-01 | 零点注册、绑定、暂停/删除识别、首次真实触发 | 部分已验证，待本轮复核与午夜 | 现有1e55ee8恢复；真正11/29零点尚未到时 |
-| OPS-01 | 备份、空闲重启、数据保持、进程恢复、当前代码提交 | 待测本轮 | 部署前后真实指纹、维护回执 |
-| VID-01 | 视频工程、素材路径、各平台预填能力 | 待测 | 受支持能力逐个记录；无账号/素材的最终平台验收不能记通过 |
+| DATA-01 | 打开总览和数据统计，预期账户和观测日期正确，缺失显示暂无；分别核对 SQLite 和真实接口 | **真实页面通过，两个 X 账户的汇总和粉丝行读回一致** | [两套真实截图](../../evidence/full-acceptance-20261128/live-ui/results.json)、[接口及 SQLite 对照](../../evidence/full-acceptance-20261128/data-sqlite-and-protected-tables-verified.json)、[聚合回归](../../evidence/full-acceptance-20261128/selftests-workbench-scheduler/l1-summary-selftest.mjs.log) |
+| NAV-01 | 打开总览、发布、评论、数据、日历、作品库、账号与采集，检查实际路由/JS/溢出 | **正式 14 次通过，桌面 1440 与手机 390** | [逐页时间和截图](../../evidence/full-acceptance-20261128/live-ui/results.json) |
+| API-01 | 鉴权、来源、非法参数、账户隔离、互斥、防重 | **正式忙时 409 已复现；其余在隔离服务覆盖** | [409回执](../../evidence/full-acceptance-20261128/manuscript/busy-409.json)、[各接口测试](../../evidence/full-acceptance-20261128/selftests-workbench-scheduler/results.json) |
+| SCH-01 | 麦田后台自动触发、保存结果、重复和重启、系统页读回 | **生产自动补采完成。X两账号18/2篇；小红书和公众号无法核实登录；重启未重复。准点运行待自然跨日。** | [旧任务已暂停](../../evidence/full-acceptance-20261128/legacy-midnight-paused.json)、[最终回执](../../evidence/full-acceptance-20261128/workbench-schedule-finished.json)、[两号篇数](../../evidence/full-acceptance-20261128/workbench-schedule-x-collectors.json)、[重启原回执保留](../../evidence/full-acceptance-20261128/workbench-schedule-after-restart.json)、[桌面原图](../../evidence/full-acceptance-20261128/live-schedule-ui/schedule-final-1440.png)、[手机原图](../../evidence/full-acceptance-20261128/live-schedule-ui/schedule-final-390.png) |
+| OPS-01 | 空闲检查→一致性备份→重启→核对进程、页面、契约和保护表 | **真实重启与契约读回通过，7个保护表的全行摘要未变** | [维护回执](../../evidence/publish-redesign-20261123/maintenance-20261129-002654-789.json)、[保护表摘要](../../evidence/full-acceptance-20261128/data-sqlite-and-protected-tables-verified.json) |
+| VID-01 | 准备本地视频工程及素材、B站适配包、检查预填 | **本地隔离测试通过；其他平台的实际登录、预填及发出未验收** | [视频工程](../../evidence/full-acceptance-20261128/selftests-workbench-scheduler/video-project-selftest.mjs.log)、[B站预填](../../evidence/full-acceptance-20261128/selftests-workbench-scheduler/video-prefill-workbench-selftest.mjs.log) |
 
-每项的最终结果将在本页更新并链接详细执行记录。发现缺陷沿原记录修复，不创建重复发帖/评论任务；未完成项持续保留。
+## 复核入口
+
+- 正式界面使用本机 `http://127.0.0.1:8787`。打开相应页面，按表内步骤操作。查看 [生产 UI 结果](../../evidence/full-acceptance-20261128/live-ui/results.json) 中的 `at`、`path`、`width`、`last`、`history` 和 `screenshot`。截图为对应检查时 Chrome 输出的原始 PNG。23:49 前后的采集修复基线为 `12d1a91`，草稿的两次尝试分别使用修复前和选择器修复后的编辑器。后端零点补采使用 00:26:58 的服务部署。
+- 隔离页面使用全新临时数据库和 Chrome。对照 [桌面结果](../../evidence/full-acceptance-20261128/desktop-current/results.json) 和 [窄屏结果](../../evidence/full-acceptance-20261128/narrow-current/results.json) 的同名测试记录，每条有截图和断言说明。18 个场景覆盖入口和鉴权、总览、定时状态、统计、发布、栏目、账号、评论。该批运行基于采集修复版本，定时结果行是迁移前方案。真正的 390 宽度见正式页面记录。
+- Peanut 的旧编辑器图文读回在同标签通过，保存没有执行。Suki 最初在保存阶段 `Runtime.evaluate` 超时，独立打开 `/home` 一度停留在 X 加载页，指定主框架后仍无正文。00:32 后复核已登录 `@sukicode`，草稿箱里找到唯一全文一致记录，重开看到 180×180 和 512×512 两图均载入。重开时旧正文读取器仍返回不匹配，保留原检测失败及页面原图。结论是平台草稿已保存、麦田误报待确认，底层超时原因仍未查明，原回执未改、没有重试保存。[首次主框架读回](../../evidence/full-acceptance-20261128/suki-multimedia-draft/execution-contexts.json) · [列表全文](../../evidence/full-acceptance-20261128/suki-multimedia-draft/saved-list-retest.json) · [重开检测](../../evidence/full-acceptance-20261128/suki-multimedia-draft/original-draft-proof.json)。
+- 真实公开发帖和评论本轮未发。历史回执可作为前次测试证据，不能算本轮重复测试通过。下次公开发送需明确本次稿件或评论内容、账号和目标；XHS、公众号及其他平台先完成专用账户核验。旧 `unknown` 记录不得重试。
+
+## 麦田后台定时复测（2026-11-29，北京时间）
+
+1. 暂停旧 Codex 任务，核对无旧执行记录、无当日旧日报、无运行锁。经原维护脚本一致性备份并重启，再把本机零点配置切到麦田。没有通过手动采集按钮或 POST 触发当批。
+2. 预期服务自行登记昨日的唯一批次，并保留实际时刻。实际名义时间 00:00，开始 00:27:16，结束 00:31:42，状态「部分成功」。Peanut 18 篇、Suki 2 篇。小红书和公众号错误可见。桌面 1440 和手机 390 均截取运行中、完成后的原图，无 JS 报错和页面横向溢出。[原始轮询和截图索引](../../evidence/full-acceptance-20261128/live-schedule-ui/results.json)。
+3. 预期同日重启保留原批次。实际再备份重启 `3144 → 27716`，同一条 JSON 回执相同，未启动第二批。[第二次重启回执](../../evidence/publish-redesign-20261123/maintenance-20261129-003232-378.json)。
+4. 预期暂停不执行、北京时间边界跨日执行一次、后台重启识别中断。模拟时钟和独立 SQLite 测试通过。首次自然跨日需查看 11 月 30 日 00:00 后页面是否新增 11 月 29 日批次，比较计划/实际开始时间。主机或麦田停机时当日启动补采，观测时间以实际采样为准。[调度回归](../../evidence/full-acceptance-20261128/selftests-workbench-final/l1-schedule-runner-selftest.mjs.log)。
+5. 最终自动化回归 41 组通过，包含独立空白 Chrome。此前工作区受限运行 37/41，三个空白 Chrome 用例在正常运行权限通过，另一个 X 编辑器测试夹具已更新，失败日志保留。[首轮](../../evidence/full-acceptance-20261128/selftests-workbench-scheduler/results.json) · [最终结果](../../evidence/full-acceptance-20261128/selftests-workbench-final/results.json)。

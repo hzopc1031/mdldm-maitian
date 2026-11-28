@@ -1,4 +1,4 @@
-// Read scheduler definitions, never write them. Registration uses Codex's official tool.
+// Current settings belong to the workbench. Legacy definitions are read only during migration.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -32,6 +32,12 @@ export function readCollectionSchedule({home,codexHome=process.env.CODEX_HOME||p
   try{config=JSON.parse(read(path.join(home,'data','l1-schedule.json'),'utf8').replace(/^\uFEFF/,''));}
   catch(error){return off(error.code==='ENOENT'?'unconfigured':'unconfirmed',error.code==='ENOENT'?'尚未配置零点采集':'无法核实零点定时配置');}
   if(!config||typeof config!=='object'||Array.isArray(config))return off('unconfirmed','零点定时配置无效');
+  if(config.version===3){
+    if(config.provider!=='workbench'||config.timezone!==base.timezone||config.time!==base.time)return off('mismatch','麦田后台定时配置不符');
+    if(config.status==='PAUSED')return {...off('paused','零点采集已暂停'),provider:'workbench'};
+    if(config.status!=='ACTIVE')return off('unconfirmed','零点定时任务状态未知');
+    return {...base,enabled:true,state:'active',provider:'workbench',reason:'麦田后台每日北京时间00:00采集昨日作品'};
+  }
   if(config.status!=='ACTIVE')return off('disabled','零点采集未启用');
   if(!/^[A-Za-z0-9_-]{1,100}$/.test(config.automationId||''))return off('unconfirmed','零点定时绑定无效');
   let actual;

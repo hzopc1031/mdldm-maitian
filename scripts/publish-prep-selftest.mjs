@@ -133,7 +133,7 @@ try {
     const body = {};
     const inlineEditor = { ...visible, isContentEditable:true, closest:() => null, innerText:'' };
     const document = { body, querySelectorAll: () => [editorNode, inlineEditor] };
-    const textCounter = { ...visible, closest:() => null,
+    const textCounter = { ...visible, closest:() => null, querySelector:() => null,
       getAttribute(name) { return ({role:'progressbar','aria-valuemax':'100','aria-valuenow':typed ? '8.1' : '0'})[name] ?? null; },
       parentElement:{ querySelector:selector => selector === '[data-testid="tweetButton"]' ? visible : null },
     };
@@ -143,7 +143,7 @@ try {
     const composer = { ...visible, parentElement:body, querySelectorAll(selector) {
       if (selector.startsWith('input')) return [fileInput];
       if (selector.includes('progressbar')) return typed ? [textCounter, toolbarCounter] : [textCounter];
-      if (attached && selector.includes('button[aria-label="Remove media"]')) return [visible];
+      if (attached && selector.includes('[data-testid="removeMedia"]')) return [{...visible,getAttribute:name=>name==='aria-label'?'移除媒体':null}];
       if (attached && selector.includes('attachments')) return [{ ...visible, complete:true, naturalWidth:1 }];
       return [];
     } };
@@ -159,7 +159,7 @@ try {
         if (method === 'SystemInfo.getProcessInfo') return { processInfo:[{type:'browser',id:1234}] };
         if (method === 'Target.getTargets') return {targetInfos:opened ? [old,editor] : [old]};
         if (method === 'Target.createTarget') {
-          assert.deepEqual(params,{url:editor.url,background:false}); opened = true; return {targetId:editor.targetId};
+          assert.deepEqual(params,{url:editor.url,background:false,newWindow:true}); opened = true; return {targetId:editor.targetId};
         }
         if (method === 'Target.attachToTarget') {
           assert.equal(params.targetId,editor.targetId); return {sessionId:'new-editor-session'};
@@ -195,7 +195,7 @@ try {
   assert.equal(xEnabled.start(xp.id,'execute').state,'running');
   await nextTurn();
   const xResult = xEnabled.get(xp.id);
-  assert.equal(xResult.state,'awaiting_user');
+  assert.equal(xResult.state,'awaiting_user',xResult.error);
   assert.equal(xResult.evidence.editorFilled,true);
   assert.equal(xResult.evidence.submitted,false);
   const xCallCount = xCalls.length;

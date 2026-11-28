@@ -132,7 +132,7 @@ export async function connectDedicatedBrowser(expectedProfile,browserPort=9336) 
 }
 
 // 序列化到新建编辑页，用可见控件定位正文和附件。
-function editorView(editorSelector, fileSelector, action, expectedText, expectedImages) {
+export function editorView(editorSelector, fileSelector, action, expectedText, expectedImages) {
   if (location.href !== 'https://x.com/compose/post') return null;
   const visible = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible';
   const editors = [...document.querySelectorAll(editorSelector)].filter(el => el.isContentEditable && visible(el));
@@ -144,7 +144,8 @@ function editorView(editorSelector, fileSelector, action, expectedText, expected
   if (editors.some(other => other !== editor && other.innerText.trim())) return null;
   const inputs = composer?.querySelectorAll(fileSelector);
   if (inputs?.length !== 1) return null;
-  const removers = [...composer.querySelectorAll('[data-testid="removeMedia"], [data-testid="attachments"] button[aria-label="Remove media"]')].filter(visible);
+  const removers = [...composer.querySelectorAll('[data-testid="removeMedia"], [data-testid="attachments"] button[aria-label], [data-testid="attachments"] [role="button"][aria-label]')]
+    .filter(el=>visible(el)&&(el.getAttribute('data-testid')==='removeMedia'||/^(?:Remove media|移除媒体)$/i.test(el.getAttribute('aria-label')||'')));
   const images = [...composer.querySelectorAll('[data-testid="attachments"] img')].filter(visible);
   const busy = [...composer.querySelectorAll('[role="progressbar"], [aria-busy="true"]')].some(el => {
     if (!visible(el)) return false;
@@ -155,7 +156,9 @@ function editorView(editorSelector, fileSelector, action, expectedText, expected
     const textCounter = (footer || toolbarCounter) && el.getAttribute('role') === 'progressbar' &&
       el.getAttribute('aria-valuemax') === '100' && /^\d+(?:\.\d+)?$/.test(el.getAttribute('aria-valuenow') || '') &&
       !el.closest('[data-testid="attachments"]');
-    return el.getAttribute('aria-busy') === 'true' || !textCounter;
+    const idleNavigationBar=!el.closest('[data-testid="attachments"]')&&el.getAttribute('aria-valuemax')==='100'&&el.getAttribute('aria-valuenow')==='0'&&
+      el.querySelector('[data-testid="progressBar-bar"]')?.getBoundingClientRect().width===0;
+    return el.getAttribute('aria-busy') === 'true' || !textCounter&&!idleNavigationBar;
   });
   const errors = [...composer.querySelectorAll('[role="alert"]')].some(visible);
   const actual = renderedXText(editor).replace(/\r\n?/g, '\n');
@@ -170,7 +173,7 @@ function editorView(editorSelector, fileSelector, action, expectedText, expected
   const r = composer.getBoundingClientRect();
   const ready = actual === expectedText && removers.length === expectedImages && images.length === expectedImages &&
     images.every(image => image.complete && image.naturalWidth > 0) && !busy && !errors;
-  return { empty, ready, imageCount: images.length, clip: {
+  return { empty, ready, textMatches:actual===expectedText, removeCount:removers.length, busy,errors,imageCount: images.length, clip: {
     x: Math.max(0, r.x) + scrollX, y: Math.max(0, r.y) + scrollY,
     width: Math.min(innerWidth, r.right) - Math.max(0, r.x),
     height: Math.min(innerHeight, r.bottom) - Math.max(0, r.y), scale: 1,
@@ -209,8 +212,9 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
     const text = job.content.replace(/\r\n?/g, '\n');
     evidence.stage = 'open-new-editor';
     record();
-    const { targetId } = await send('Target.createTarget', { url: compose, background: false });
+    const { targetId } = await send('Target.createTarget', { url: compose, background: false,newWindow:true });
     if (!targetId || oldTabs.some(target => target.targetId === targetId)) throw new Error('没有确认新建独立 X 标签');
+    evidence.targetId=targetId;record();
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     if (!sessionId) throw new Error('没有确认独立 X 标签调试会话');
     const command = (method, params) => send(method, params, sessionId);
@@ -262,6 +266,7 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
     }
     const after = await waitFor(async () => {
       const state = await view();
+      evidence.readback=state?{textMatches:state.textMatches,imageCount:state.imageCount,removeCount:state.removeCount,busy:state.busy,errors:state.errors}:null;record();
       return state?.ready && state;
     }, '未读回完整 X 正文及已载入的全部图片，请本人核对新标签');
     if (!await identity()) throw new Error('读回时 X 身份已变化');
@@ -390,6 +395,8 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
       return { submitted: false, editorFilled: true, draftSaved: true, imageCount: after.imageCount, screenshot: evidence.after };
     }
     return { submitted: false, editorFilled: true, imageCount: after.imageCount, screenshot: evidence.after };
+  } catch(error){
+    evidence.error=error.message;evidence.finishedAt=new Date().toISOString();record();throw error;
   } finally {
     browser?.close();
   }

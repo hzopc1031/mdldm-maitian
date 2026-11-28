@@ -31,6 +31,8 @@ import { displayNick } from './web-text.mjs';
 import {collectionKey} from './l1-collection-window.mjs';
 import {PLATFORM_CATALOG,platformById,selectedPlatforms,choosePlatform} from './platform-registry.mjs';
 import {readCollectionSchedule} from './l1-schedule.mjs';
+import {createCollectionScheduler} from './l1-schedule-runner.mjs';
+import {runMidnight} from '../scripts/l1-midnight.mjs';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.resolve(DIR, '..');
 const W = config.web || { port: 8787, key: '' };
@@ -42,9 +44,6 @@ const latest = db.prepare('SELECT * FROM metrics WHERE episode_id=? AND platform
 const actions = [];   // 最近的操作（内存里）
 initXAccounts(db);
 const xActionKey=a=>a.platform==='x'&&a.accountId&&a.accountId!=='default'?`x:${a.accountId}`:a.platform;
-function collectionSchedule() {
-  return readCollectionSchedule({home});
-}
 const prep = createPrepService({ db, config, home, root: ROOT, secrets: [W.key, W.widgetToken],canUseXAccount });
 const posts=createPostService({db,home,config,prep,canUseXAccount});
 const comments=createCommentService({db,home,config,secrets:[W.key,W.widgetToken],canUseAccount:canUseXAccount,isExternalBusy:()=>actions.some(a=>!a.done)||prep.busy()||posts.busy(),execute:(r,ctx)=>executeXComment(r,ctx,{config,db}),verify:(r,ctx)=>verifyXComment(r,ctx,{config,db})});
@@ -55,6 +54,19 @@ db.exec(ageSamplingSchema);
 const ageReview = createAgeReviewReader(db);
 const saveMeta=db.prepare('INSERT OR REPLACE INTO meta (key,value) VALUES (?,?)');
 const ageSamplingEnabled=()=>getMeta('l1:age:enabled')==='true';
+const l1Busy=()=>actions.some(a=>!a.done)||prep.busy()||comments.busy()||posts.busy();
+const collectionScheduler=createCollectionScheduler({
+  db,readSchedule:()=>readCollectionSchedule({home}),
+  errorMessage:error=>redactL1(error.message,[W.key,W.widgetToken]),
+  run:(now,onProgress)=>runMidnight({now,onProgress,services:{
+    getStatus:collectionStatus,
+    startCollection:action=>l1Busy()?null:startL1Action(action),
+  }}),
+});
+
+function collectionStatus(accountId){
+  return {platforms:l1Status(accountId||'default'),xAccounts:listXAccounts(db,config).map(a=>({...a,status:l1Status(a.id).x})),actions:actions.slice(-8).reverse()};
+}
 
 function launchDueAgeSampling(){
   if(!ageSamplingEnabled()||actions.some(record=>!record.done)||prep.busy()||comments.busy())return;
@@ -311,7 +323,7 @@ export async function handle(req, res) {
     const xId=u.searchParams.get('xAccount')||'default';try{xAccountConfig(config,xId,db);}catch(error){return send(res,400,{error:error.message});}
     return send(res, 200, { name: config.name || '麦田', siteOn: !!SITE, siteName: SITE ? SITE.name : '', siteLogo: !!(SITE && config.site.logo), board: config.board && config.board.url, driver: config.driver,
       ...overviewData(xId), actions: actions.slice(-8).reverse(),
-      health: { mode: 'l1', daemon: false, schedule:collectionSchedule(), ageSampling:{enabled:ageSamplingEnabled(),platforms:agePlatforms,last:JSON.parse(getMeta('l1:age:last')||'null')}, platforms: l1Status(xId) }, publishPrep: prep.publicCapabilities(), now: new Date().toISOString() });
+      health: { mode: 'l1', daemon: false, schedule:collectionScheduler.status(), ageSampling:{enabled:ageSamplingEnabled(),platforms:agePlatforms,last:JSON.parse(getMeta('l1:age:last')||'null')}, platforms: l1Status(xId) }, publishPrep: prep.publicCapabilities(), now: new Date().toISOString() });
   }
   if (u.pathname === '/api/age-sampling' && req.method === 'POST') {
     if (!isLoopback(req.socket.remoteAddress)||req.headers.origin!==`http://${req.headers.host}`||!req.headers['content-type']?.startsWith('application/json')) return send(res,403,{error:'只接受麦田本机页面操作'});
@@ -350,7 +362,7 @@ export async function handle(req, res) {
   }
   if(u.pathname==='/api/comments'||u.pathname.startsWith('/api/comments/'))return commentsHttp(req,res,u);
   if (u.pathname === '/api/l1/status' && req.method === 'GET') {
-    try{return send(res,200,{platforms:l1Status(u.searchParams.get('accountId')||'default'),xAccounts:listXAccounts(db,config).map(a=>({...a,status:l1Status(a.id).x})),actions:actions.slice(-8).reverse(),comments:{running:comments.busy(),queued:comments.list({limit:1}).counts.queued}});}catch(error){return send(res,400,{error:error.message});}
+    try{return send(res,200,{...collectionStatus(u.searchParams.get('accountId')),schedule:collectionScheduler.status(),comments:{running:comments.busy(),queued:comments.list({limit:1}).counts.queued}});}catch(error){return send(res,400,{error:error.message});}
   }
   if(u.pathname==='/api/l1/x-accounts'&&req.method==='POST'){
     if(!isLoopback(req.socket.remoteAddress)||req.headers.origin!==`http://${req.headers.host}`||!req.headers['content-type']?.startsWith('application/json'))return send(res,403,{error:'只接受工作台本机页面操作'});
@@ -529,34 +541,43 @@ export async function handle(req, res) {
         return send(res, 200, { ok: true });
       }
       if (['doctor', 'sync'].includes(a.type) && config.l1?.[a.platform]?.browserExecution === false) return send(res, 409, { error: BROWSER_BLOCK });
-      if (actions.some(x => !x.done) || prep.busy()||comments.busy()) return send(res, 409, { error: '上一个 L1 操作还在跑，等它结束' });
-      const previousIdentity = l1Status(xId)[a.platform].identity;
-      if (previousIdentity) db.prepare('INSERT OR REPLACE INTO meta (key,value) VALUES (?,?)').run(`l1:web:identity:${key}`, JSON.stringify(previousIdentity));
-      const rec = launchL1(a, { root: ROOT, secrets: [W.key, W.widgetToken],nativeLogin:a.platform!=='x'||!xAccountConfig(config,xId,db)._sharedXRoute,
-        save: record => {
-          db.prepare('INSERT OR REPLACE INTO meta (key,value) VALUES (?,?)').run(`l1:web:${key}`, JSON.stringify(record));
-          if(a.platform==='x'&&record.loginNotice)saveXLoginNotice(db,xId,record.loginNotice);
-          const confirmed = record.loginState==='logged_in' && record.progress?.stage==='identity_confirmed' || record.done && record.ok && ['login','connect','doctor','collect'].includes(record.type);
-          if (confirmed || record.loginState==='logged_out') {
-            const { account, profile } = l1Status(xId)[a.platform];
-            const current=l1Status(xId)[a.platform].identity;
-            const checkedAt=record.progress?.at || record.endedAt || record.startedAt;
-            db.prepare('INSERT OR REPLACE INTO meta (key,value) VALUES (?,?)').run(`l1:web:identity:${key}`, JSON.stringify({ ...(current || {}), account, profile, status:confirmed?'logged_in':'logged_out', checkedAt, ...(confirmed?{confirmedAt:record.endedAt || checkedAt}:{}) }));
-            if (record.done && record.ok && ['login','connect','doctor'].includes(record.type)) choosePlatform(db,a.platform,true);
-          }
-        } });
-      actions.push(rec);
+      if (l1Busy()) return send(res, 409, { error: '上一个 L1 操作还在跑，等它结束' });
+      const rec = startL1Action(a);
       send(res, rec.done && !rec.ok ? 500 : 200, { ok: !rec.done || rec.ok, ...(rec.error ? { error: rec.error } : {}) });
     });
     return;
   }
   send(res, 404, { error: 'not found' });
 }
+function startL1Action(action){
+  const {platform}=action, xId=action.accountId||'default', key=xActionKey(action);
+  const previousIdentity=l1Status(xId)[platform].identity;
+  if(previousIdentity)saveMeta.run(`l1:web:identity:${key}`,JSON.stringify(previousIdentity));
+  const rec=launchL1(action,{root:ROOT,secrets:[W.key,W.widgetToken],nativeLogin:platform!=='x'||!xAccountConfig(config,xId,db)._sharedXRoute,
+    save:record=>{
+      saveMeta.run(`l1:web:${key}`,JSON.stringify(record));
+      if(platform==='x'&&record.loginNotice)saveXLoginNotice(db,xId,record.loginNotice);
+      const confirmed=record.loginState==='logged_in'&&record.progress?.stage==='identity_confirmed'||record.done&&record.ok&&['login','connect','doctor','collect'].includes(record.type);
+      if(confirmed||record.loginState==='logged_out'){
+        const {account,profile,identity}=l1Status(xId)[platform];
+        const checkedAt=record.progress?.at||record.endedAt||record.startedAt;
+        saveMeta.run(`l1:web:identity:${key}`,JSON.stringify({...identity,account,profile,status:confirmed?'logged_in':'logged_out',checkedAt,...(confirmed?{confirmedAt:record.endedAt||checkedAt}:{})}));
+        if(record.done&&record.ok&&['login','connect','doctor'].includes(record.type))choosePlatform(db,platform,true);
+      }
+    }});
+  actions.push(rec);
+  return rec;
+}
 export function startWeb() {
   const srv = http.createServer((req, res) => { handle(req, res).catch((e) => { try { send(res, 500, { error: redactL1(e.message, [W.key, W.widgetToken]) }); } catch {} }); });
   initLogin(ROOT);
   srv.listen(W.port || 8787, '127.0.0.1', () => {
     console.log(`麦田网页：http://127.0.0.1:${srv.address().port}/`);
+    const tickCollection=()=>void collectionScheduler.tick().catch(error=>console.error('零点采集：'+redactL1(error.message,[W.key,W.widgetToken])));
+    collectionScheduler.recover();
+    tickCollection();
+    const collectionTimer=setInterval(tickCollection,1000).unref();
+    srv.once('close',()=>clearInterval(collectionTimer));
     const commentTimer=setInterval(()=>{void comments.drain().catch(error=>console.error('评论队列：'+redactL1(error.message,[W.key,W.widgetToken])));},1000).unref();
     srv.once('close',()=>clearInterval(commentTimer));
     const ageTimer=setInterval(()=>{

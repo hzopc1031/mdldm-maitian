@@ -22,7 +22,7 @@
 
 | 方法与路径 | 用途 |
 | --- | --- |
-| GET `/api/prep/contract` | 契约 v4，`submit:true`、`publishPlatforms:["x","xhs"]`、`fillModes:["fill","draft","publish"]`、`requiredCreate:["column","scheduledAt","actor"]`、`noteLimit:500` |
+| GET `/api/prep/contract` | 契约 v4，`submit:true`、`publishPlatforms:["x","xhs"]`、`fillModes:["draft","publish"]`、`requiredCreate:["column","scheduledAt","actor"]`、`requiredXFill:["accountId"]`、`noteLimit:500` |
 | GET `/api/prep/ai-prompt` | 返回可直接粘贴给外部 AI 的接入指令纯文本；内容来自 docs/ai-publish-prompt.md，发布状态页同源展示 |
 | POST `/api/prep/posts`，`type:create,input:{...},column,scheduledAt,actor[,note]` | 建一份原稿及平台版本；前三项必填，备注可选 |
 | POST 同上，`type:meta,id,column?,scheduledAt?,note?` | 只改栏目、计划时间或备注，至少带一项；不动稿件正文 |
@@ -31,7 +31,7 @@
 | GET `/api/prep/posts` | 最近50份原稿及状态；不是全历史分页接口 |
 | POST `/api/prep/posts`，`type:update,id,platform,input:{...}` | 修改完整平台版本；platform 为 master 时只改原稿，不覆盖已编辑版本 |
 | POST 同上，`type:check,id,platform` | 共用规则检查；合格后建关联准备任务，并调用本地 skill 离线检查（X仅规则检查） |
-| POST 同上，`type:fill,id,platform[,mode:"fill"\|"draft"]` | 小红书/X 填写留窗或只存草稿；公众号仅存草稿；必须先检查成功 |
+| POST 同上，`type:fill,id,platform,mode:"draft"\|"publish"` | 必须先检查成功，X还须传已登录且与原稿目标一致的 `accountId`。直接发布仅限X、小红书，公众号只存草稿 |
 | GET `/api/prep/posts/bundle?id=ID` | X ZIP：全文、按顺序编号的全部配图、manifest；不含本机绝对路径 |
 | GET `/api/prep/posts/asset?id=ID&platform=x&index=0` | 本篇有序图片；index=cover 为封面，platform 可为 master |
 | POST `/api/prep/image?name=test.png` | 原始图片二进制入本地素材库，返回 path、sha256；不上传平台 |
@@ -40,7 +40,7 @@
 
 ## 只存草稿（mode:draft）
 
-`fill` 可带 `mode:"draft"`，表示只把稿件存进平台草稿箱、不发布：
+`fill` 使用 `mode:"draft"` 时，只把稿件存进平台草稿箱。
 
 | 平台 | 草稿 | 说明 |
 | --- | --- | --- |
