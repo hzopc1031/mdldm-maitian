@@ -12,6 +12,13 @@ export function renderedXText(element){
  };
  return read(element);
 }
+// Draft.js represents a blank paragraph as a block with a placeholder BR.
+export function renderedXEditorText(editor){
+ const blocks=[...editor.querySelectorAll('[data-block="true"]')];
+ if(!blocks.length)return renderedXText(editor);
+ return blocks.map(block=>!block.textContent&&block.querySelector('br')&&!block.querySelector('img')
+  ?'':renderedXText(block)).join('\n');
+}
 // Explicit lexical dependency: browser functions are serialized, so their module
 // imports do not travel with fn.toString(). Do not install anything on window.
-export function xPageExpression(fn,args=[]){return `(()=>{const renderedXText=${renderedXText.toString()};return (${fn.toString()})(...${JSON.stringify(args)});})()`;}
+export function xPageExpression(fn,args=[]){return `(()=>{const renderedXText=${renderedXText.toString()};const renderedXEditorText=${renderedXEditorText.toString()};return (${fn.toString()})(...${JSON.stringify(args)});})()`;}

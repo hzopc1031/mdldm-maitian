@@ -6,7 +6,7 @@ import { visibleXIdentity } from './l1-x-dom.mjs';
 import {home} from './l1-config.mjs';
 import {matchesSharedXRoute} from './x-shared-routes.mjs';
 import {confirmXPublication,xSubmissionSignal,xPublishedCards} from './x-publication-proof.mjs';
-import {renderedXText,xPageExpression} from './x-rendered-text.mjs';
+import {renderedXEditorText,renderedXText,xPageExpression} from './x-rendered-text.mjs';
 
 const port = 9336;
 const compose = 'https://x.com/compose/post';
@@ -161,7 +161,7 @@ export function editorView(editorSelector, fileSelector, action, expectedText, e
     return el.getAttribute('aria-busy') === 'true' || !textCounter&&!idleNavigationBar;
   });
   const errors = [...composer.querySelectorAll('[role="alert"]')].some(visible);
-  const actual = renderedXText(editor).replace(/\r\n?/g, '\n');
+  const actual = renderedXEditorText(editor).replace(/\r\n?/g, '\n');
   const empty = !actual.trim() && !removers.length && !images.length && !inputs[0].files.length && !busy && !errors;
   if (action === 'focus') {
     if (!empty) return false;
@@ -185,6 +185,79 @@ function existingXEditor(url) {
     const u = new URL(url);
     return /(^|\.)(x|twitter)\.com$/i.test(u.hostname) && /^\/compose(?:\/|$)/.test(u.pathname);
   } catch { return false; }
+}
+
+// Read the saved draft in a separate window. A stale or unresponsive composer
+// after Save must not be navigated, cleared or submitted a second time.
+export async function verifySavedXDraft(browser,{account,text,imageCount,folder}){
+  const {targetId}=await browser.send('Target.createTarget',{url:'about:blank',newWindow:true});
+  if(!targetId)throw Error('没有取得草稿核验窗口');
+  try{
+    const {sessionId}=await browser.send('Target.attachToTarget',{targetId,flatten:true});
+    if(!sessionId)throw Error('没有取得草稿核验会话');
+    const send=(method,params={})=>browser.send(method,params,sessionId);
+    const read=async(fn,args=[])=>{
+      const result=await send('Runtime.evaluate',{expression:xPageExpression(fn,args),returnByValue:true});
+      if(result.exceptionDetails)throw Error('草稿核验页面读取失败');
+      return result.result.value;
+    };
+    const goto=async url=>{
+      const result=await send('Page.navigate',{url});
+      if(result.errorText)throw Error('草稿核验页面导航失败');
+      await delay(1000);
+    };
+    const waitFor=async(check,error)=>{
+      for(let i=0;i<50;i++){
+        const result=await check();
+        if(result)return result;
+        await delay(400);
+      }
+      throw Error(error);
+    };
+    const identity=async url=>{
+      const value=await read(visibleXIdentity);
+      if(value.login||value.handle&&value.handle.replace(/^@/,'').toLowerCase()!==account.toLowerCase())throw Error('草稿核验账号不符或未登录');
+      return !!value.handle&&value.url===url;
+    };
+    const click=async({x,y})=>{
+      await send('Input.dispatchMouseEvent',{type:'mousePressed',x,y,button:'left',buttons:1,clickCount:1});
+      await send('Input.dispatchMouseEvent',{type:'mouseReleased',x,y,button:'left',buttons:0,clickCount:1});
+    };
+    await send('Page.enable');
+    await goto('https://x.com/home');
+    await waitFor(()=>identity('https://x.com/home'),'未确认草稿核验窗口的当前账号');
+    await goto(compose);
+    const open=await waitFor(async()=>await identity(compose)&&read(()=>{
+      const trigger=document.querySelector('[role="dialog"] [data-testid="unsentButton"]');
+      if(!trigger)return null;
+      const box=trigger.closest('[role="dialog"]');
+      const editor=box.querySelector('[data-testid="tweetTextarea_0"]');
+      if(!editor||renderedXEditorText(editor).trim()||box.querySelector('[data-testid="attachments"] img'))return null;
+      const rect=trigger.getBoundingClientRect(),x=rect.x+rect.width/2,y=rect.y+rect.height/2;
+      return trigger.contains(document.elementFromPoint(x,y))?{x,y}:null;
+    }), '没有核实空白编辑器中的草稿箱入口');
+    await click(open);
+    const draft=await waitFor(()=>read(expected=>{
+      if(location.href!=='https://x.com/compose/post/unsent/drafts')return null;
+      const rows=[...document.querySelectorAll('[role="dialog"] button, [role="dialog"] [role="button"]')]
+        .filter(el=>el.getClientRects().length&&getComputedStyle(el).visibility==='visible'&&renderedXText(el)===expected);
+      if(rows.length!==1)return null;
+      const rect=rows[0].getBoundingClientRect(),x=rect.x+rect.width/2,y=rect.y+rect.height/2;
+      return rows[0].contains(document.elementFromPoint(x,y))?{x,y}:null;
+    },[text]), '草稿列表未读到唯一全文匹配的记录');
+    await click(draft);
+    const proof=await waitFor(async()=>{
+      if(!await identity(compose))return null;
+      const view=await read(editorView,[editorSelector,fileSelector,null,text,imageCount]);
+      return view?.ready?{textMatches:view.textMatches,imageCount:view.imageCount}:null;
+    },'重开草稿后未核实完整正文和附件');
+    const shot=await send('Page.captureScreenshot',{format:'png'});
+    const screenshot=path.join(folder,'x-draft-after.png');
+    fs.writeFileSync(screenshot,Buffer.from(shot.data,'base64'));
+    return {...proof,screenshot,checkedAt:new Date().toISOString()};
+  }finally{
+    await browser.send('Target.closeTarget',{targetId}).catch(()=>{});
+  }
 }
 
 // 只管理本次新建的目标。保留新编辑页及所有旧标签，断开调试连接。
@@ -340,7 +413,10 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
         throw new Error('没有找到 X 编辑框关闭按钮，结果未确认；请到草稿箱核对');
       }
       await delay(1200);
-      const saved = await evaluate(() => {
+      evidence.draftSaveIntentAt=new Date().toISOString();
+      record();
+      let saved;
+      try{saved=await evaluate(() => {
         const visible = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible';
         const confirm = document.querySelector('[data-testid="confirmationSheetConfirm"]');
         if (confirm && visible(confirm)) { confirm.click(); return true; }
@@ -349,50 +425,22 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
         if (!target) return false;
         target.click();
         return true;
-      });
-      if (!saved) {
+      });}catch(error){evidence.draftSaveClickError=error.message;}
+      if (saved===false) {
         evidence.draftSaved = false;
         record();
         throw new Error('没有出现 X 保存草稿确认，结果未确认；请到草稿箱核对');
       }
-      await delay(2200);
-      const toast = await evaluate(() => document.body.innerText);
-      evidence.draftToast = typeof toast === 'string' ? toast.slice(-2000) : '';
-      evidence.draftSaved = /saved to drafts|保存到草稿|已保存|草稿箱|saved/i.test(evidence.draftToast);
-      evidence.draftCheckedBy = evidence.draftSaved ? 'toast' : null;
-      if (!evidence.draftSaved) {
-        // 兜底：重开编辑框，点右上角 Drafts，按首行文字核对。
-        await command('Page.navigate', { url: compose }).catch(() => {});
-        await delay(3500);
-        const opened = await evaluate(() => {
-          const visible = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible';
-          const button = [...document.querySelectorAll('[role="button"], button, a, span')]
-            .filter(visible).find(el => /^(drafts|草稿|草稿箱)$/i.test((el.innerText || '').trim()));
-          if (!button) return false;
-          button.click();
-          return true;
-        });
-        if (opened) {
-          await delay(2200);
-          const head = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean)[0]?.slice(0, 20) || '';
-          const found = head ? await evaluate(needle => document.body.innerText.includes(needle), [head]) : false;
-          if (found) {
-            evidence.draftSaved = true;
-            evidence.draftCheckedBy = 'drafts-panel';
-            evidence.draftFirstLine = head;
-          }
-        }
-      }
-      evidence.stage = 'draft-saved';
-      const full = await command('Page.captureScreenshot', { format: 'png' }).catch(() => null);
-      if (full?.data) {
-        const file = path.join(folder, 'x-draft-after.png');
-        fs.writeFileSync(file, Buffer.from(full.data, 'base64'));
-        evidence.draftScreenshot = file;
-      }
+      evidence.stage='verify-saved-draft';
+      evidence.draftSaveClickConfirmed=saved===true;
       record();
-      if (!evidence.draftSaved) throw new Error('未读到 X 草稿保存确认（提示和 Drafts 列表都没有），结果未确认；请到草稿箱核对');
-      return { submitted: false, editorFilled: true, draftSaved: true, imageCount: after.imageCount, screenshot: evidence.after };
+      const proof=await verifySavedXDraft(browser,{account,text,imageCount:after.imageCount,folder});
+      evidence.stage = 'draft-saved';
+      evidence.draftSaved=true;
+      evidence.draftCheckedBy='reopened-draft';
+      evidence.draftProof=proof;
+      record();
+      return { submitted: false, editorFilled: true, draftSaved: true, imageCount: after.imageCount, screenshot: proof.screenshot };
     }
     return { submitted: false, editorFilled: true, imageCount: after.imageCount, screenshot: evidence.after };
   } catch(error){

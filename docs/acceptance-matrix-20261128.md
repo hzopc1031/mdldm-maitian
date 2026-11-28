@@ -37,7 +37,7 @@ Liu于2026-11-28要求工作台功能逐项实测、留步骤和原始证据。�
 | ACC-01 | 两个X账户点检查、切换后刷新，检查身份和数据归属 | **真实通过** | [登录回执](../../evidence/full-acceptance-20261128/live-ui/results.json)、[切换及刷新](../../evidence/full-acceptance-20261128/live-extras/results.json) |
 | ACC-02 | 新增槽、显示原生登录窗口、确认/取消、身份冲突 | **隔离 Chrome 通过；本轮无新账号完成平台认证** | [隔离场景](../../evidence/full-acceptance-20261128/desktop-current/results.json)、[实际空白窗口日志](../../evidence/full-acceptance-20261128/browser-retest-workbench-scheduler/results.json) |
 | COLM-01 | 新增栏目、改名、调整窗口、刷新，再验证重复名与无效输入 | **隔离 Chrome / HTTP 通过** | [桌面截图/写入次数](../../evidence/full-acceptance-20261128/desktop-current/results.json)、[窄屏](../../evidence/full-acceptance-20261128/narrow-current/results.json)、[校验](../../evidence/full-acceptance-20261128/selftests-workbench-scheduler/prep-columns-selftest.mjs.log) |
-| POST-01 | 建稿→生成→检查→ZIP→两号图文草稿 | **生成与导出真实通过；Peanut 未完成保存；Suki 草稿箱有原稿，重开两图齐全，麦田原回执仍待确认** | [生成回执](../../evidence/full-acceptance-20261128/manuscript/results.json)、[Peanut单图](../../evidence/full-acceptance-20261128/manuscript/draft-record.json)、[Suki列表全文](../../evidence/full-acceptance-20261128/suki-multimedia-draft/saved-list-retest.json)、[原稿重开截图](../../evidence/full-acceptance-20261128/suki-multimedia-draft/original-draft-proof.png) |
+| POST-01 | 建稿→生成→检查→ZIP→两号图文草稿 | **生成与导出真实通过。Peanut 填写读回通过、未保存；Suki 已保存，修复后的核验器重开原稿读回全文和两图。原任务回执保留。** | [生成回执](../../evidence/full-acceptance-20261128/manuscript/results.json)、[Peanut单图](../../evidence/full-acceptance-20261128/manuscript/draft-record.json)、[Suki核验器回执](../../evidence/full-acceptance-20261128/suki-multimedia-draft/production-reader-proof/result.json)、[重开原图](../../evidence/full-acceptance-20261128/suki-multimedia-draft/production-reader-proof/x-draft-after.png) |
 | POST-02 | X发帖最终提交、公开作者/全文/配图/时间核验 | 待验收 | 本轮不以历史已发记录或模拟发送冒充新实发；需具体测试稿和当次提交授权 |
 | POST-03 | 小红书图文填写/最终提交 | 待本人条件 | 专用账户当前未核实登录，最终提交须具体稿件授权 |
 | POST-04 | 公众号图文存草稿与读回 | 待本人条件 | 仅存草稿；专用账户当前未核实登录 |
@@ -64,3 +64,11 @@ Liu于2026-11-28要求工作台功能逐项实测、留步骤和原始证据。�
 3. 预期同日重启保留原批次。实际再备份重启 `3144 → 27716`，同一条 JSON 回执相同，未启动第二批。[第二次重启回执](../../evidence/publish-redesign-20261123/maintenance-20261129-003232-378.json)。
 4. 预期暂停不执行、北京时间边界跨日执行一次、后台重启识别中断。模拟时钟和独立 SQLite 测试通过。首次自然跨日需查看 11 月 30 日 00:00 后页面是否新增 11 月 29 日批次，比较计划/实际开始时间。主机或麦田停机时当日启动补采，观测时间以实际采样为准。[调度回归](../../evidence/full-acceptance-20261128/selftests-workbench-final/l1-schedule-runner-selftest.mjs.log)。
 5. 最终自动化回归 41 组通过，包含独立空白 Chrome。此前工作区受限运行 37/41，三个空白 Chrome 用例在正常运行权限通过，另一个 X 编辑器测试夹具已更新，失败日志保留。[首轮](../../evidence/full-acceptance-20261128/selftests-workbench-scheduler/results.json) · [最终结果](../../evidence/full-acceptance-20261128/selftests-workbench-final/results.json)。
+
+## X 草稿核验修复复测（2026-11-29 00:40）
+
+预期原草稿重开时，两个空段边界精确还原、保留表情、两张附件载入。旧读取器误把空段占位的 BR 算成第三个换行，正文比对失败。修复后，按真实 Draft.js 段落边界还原，保留真正的空段及 emoji。保存之后改用独立窗口核验账号与唯一全文，重开核对正文和附件。检查失败保留 `unknown`。不再从页面全文的提示词或任意首行片段推断保存成功。
+
+以同一个 Suki 原草稿使用新核验器成功，`textMatches:true`、`imageCount:2`，有完整原图。原执行的超时回执未覆写。本轮用原保存操作和只读复测覆盖了缺陷，最终构建未另发起一条新保存。长文若在草稿列表被截断或同文多条，保留待确认。[原始多余换行](../../evidence/full-acceptance-20261128/suki-multimedia-draft/draft-block-proof.json) · [修复后核验](../../evidence/full-acceptance-20261128/suki-multimedia-draft/production-reader-proof/result.json) · [7组关联回归](../../evidence/full-acceptance-20261128/draft-reader-regression/results.json)。
+
+00:40 最终代码重启 `27716 → 24416`，契约 v4、首页 200，旧零点回执完全相同。最终全部 41 组自动回归通过。调度提交 `a86d35e`，本段草稿修复对应加入此段的 Git 提交。[部署回执](../../evidence/publish-redesign-20261123/maintenance-20261129-004032-454.json) · [调度读回](../../evidence/full-acceptance-20261128/final-delivery-readback.json) · [最终回归](../../evidence/full-acceptance-20261128/selftests-final-draft-reader/results.json)。
