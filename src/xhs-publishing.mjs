@@ -43,10 +43,12 @@ function scheduledTime(value) {
   return value;
 }
 
-function actor(input) {
+function actor(input, action) {
   assert(typeof input?.sessionId === 'string' && input.sessionId.trim() &&
-    input.sessionId.length <= 160 && !/[\x00-\x1f\x7f]/.test(input.sessionId), '请提供实际 Gemini 会话标识');
-  return { runtime: 'gemini', sessionId: input.sessionId.trim() };
+    input.sessionId.length <= 160 && !/[\x00-\x1f\x7f]/.test(input.sessionId), '请提供实际会话标识');
+  assert(input.runtime === undefined || input.runtime === 'gemini' ||
+    (input.runtime === 'codex' && action === 'preview'), '请提供此操作的实际运行方');
+  return { runtime: input.runtime ?? 'gemini', sessionId: input.sessionId.trim() };
 }
 
 function receipt(value) {
@@ -197,7 +199,7 @@ export function createXhsPublishing({ db, home, root, settings, browserRun, reda
     assert(input && validId(input.id) && ['check', ...Object.keys(publishingResults)].includes(input.action),
       '请提供有效稿件 ID 和动作');
     assert(!running && !analytics.busy(), '小红书另有操作正在运行', 409);
-    const submittedBy = actor(input.actor);
+    const submittedBy = actor(input.actor, input.action);
     if (input.action === 'check') return check(input, submittedBy);
     const id = input.id;
     const old = legacy();

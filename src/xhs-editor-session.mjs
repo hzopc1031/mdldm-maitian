@@ -1,0 +1,96 @@
+import { chromeTargetScope } from './chrome-target-scope.mjs';
+
+const editorUrl = /^https:\/\/creator\.xiaohongshu\.com\/publish\/publish(?:\?|$)/;
+const targetIdPattern = /^[a-f0-9]{32}$/i;
+const chrome = '127.0.0.1:9333';
+
+// A tab may be suspended or waiting for a dialog. Inspect it without activating it,
+// enabling Page events, or sending input, and close the inspection socket on timeout.
+function inspectTarget(targetId, inspect, timeoutMs = 2500) {
+  const socket = new WebSocket(`ws://${chrome}/devtools/page/${targetId}`);
+  let next = 0;
+  let timer;
+  return new Promise((resolve, reject) => {
+    const fail = () => reject(new Error('编辑页回读中断'));
+    timer = setTimeout(() => reject(new Error('编辑页回读超时')), timeoutMs);
+    socket.addEventListener('error', fail);
+    socket.addEventListener('close', fail);
+    const evaluate = (_tab, expression) => new Promise((done, error) => {
+      const id = ++next;
+      const receive = ({ data }) => {
+        const reply = JSON.parse(data);
+        if (reply.id !== id) return;
+        socket.removeEventListener('message', receive);
+        if (reply.error || reply.result.exceptionDetails) error(new Error('编辑页回读失败'));
+        else done(reply.result.result.value);
+      };
+      socket.addEventListener('message', receive);
+      socket.send(JSON.stringify({ id, method: 'Runtime.evaluate',
+        params: { expression, returnByValue: true, awaitPromise: true } }));
+    });
+    socket.addEventListener('open', () => inspect(evaluate).then(resolve, reject), { once: true });
+  }).finally(() => { clearTimeout(timer); socket.close(); });
+}
+
+export async function findExistingXhsEditor(editor, candidate, account, {
+  list = async () => {
+    const response = await fetch(`http://${chrome}/json/list`, { signal: AbortSignal.timeout(3000) });
+    if (!response.ok) throw new Error('无法读取小红书专用 Chrome 的编辑页');
+    return response.json();
+  },
+  inspect = inspectTarget,
+} = {}) {
+  const targets = (await list()).filter(t => t.type === 'page' && targetIdPattern.test(t.id) && editorUrl.test(t.url));
+  const probes = await Promise.allSettled(targets.map(async ({ id }) => {
+    try {
+      await inspect(id, evaluate => editor.findApprovedEditor({ adoptTargets: async () => [1] },
+        { evaluate }, candidate, account));
+      return id;
+    } catch (error) {
+      if (error.name === 'XhsReviewError') return null;
+      throw error;
+    }
+  }));
+  const matches = probes.flatMap(result => result.status === 'fulfilled' && result.value ? [result.value] : []);
+  if (matches.length > 1) throw new Error('多个编辑页与原稿匹配，请保留一个原编辑页后续办');
+  if (!matches.length) {
+    const unavailable = probes.filter(result => result.status === 'rejected').length;
+    throw new Error(`未找到账号及内容匹配的原编辑页${unavailable ? `（${unavailable} 个编辑页未响应）` : ''}，请检查 9333 窗口`);
+  }
+  return matches[0];
+}
+
+export async function prepareXhsEditor(editor, project, candidate, digest, account) {
+  let createdTarget;
+  const prepared = await chromeTargetScope.run({ onCreate: (id, url) => {
+    if (editorUrl.test(url)) createdTarget = id;
+  } }, () => editor.previewWeb(project, candidate, digest, account));
+  const targetId = targetIdPattern.test(prepared.editorTargetId)
+    ? prepared.editorTargetId
+    : prepared.alreadyPrepared ? await findExistingXhsEditor(editor, candidate, account) : createdTarget;
+  if (!targetIdPattern.test(targetId)) throw new Error('图文已预览，但没有收到原编辑页编号');
+
+  if (prepared.alreadyPrepared) {
+    await withXhsEditor(targetId, async () => {
+      const { shim, cdp } = await editor.connectChrome();
+      try {
+        const id = await editor.findApprovedEditor(shim, cdp, candidate, account);
+        await editor.verifyEditorImages(cdp, id, candidate);
+      } finally {
+        shim.closeConnection();
+      }
+    });
+  }
+  const { phase, updatedAt, id, ...details } = project.readState();
+  project.setState(phase, { ...details, editorTargetId: targetId });
+  return targetId;
+}
+
+export function withXhsEditor(targetId, action) {
+  return chromeTargetScope.run({ targetId, commandTimeoutMs: 10_000 }, action);
+}
+
+export function originalXhsEditor(project) {
+  const { editorTargetId } = project.readState();
+  return targetIdPattern.test(editorTargetId) ? editorTargetId : null;
+}

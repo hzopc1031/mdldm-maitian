@@ -4,6 +4,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { collectManager, manager } from './xhs-creator-dom.mjs';
 import { collectCreatorAnalytics } from './xhs-analytics.mjs';
+import { findExistingXhsEditor, originalXhsEditor, prepareXhsEditor, withXhsEditor } from './xhs-editor-session.mjs';
 
 function verifyChromeOwner(profile) {
   const rows = execFileSync('/usr/sbin/lsof', ['-nP', '-iTCP:9333', '-sTCP:LISTEN', '-Fpnc'],
@@ -76,14 +77,15 @@ async function run(operation, directory, taskRoot, digest, account, schedule, pr
   const candidate = validateProject(project);
   requireThat(candidate.digest === digest, '稿件摘要变化，请核对原记录');
   if (operation === 'preview') {
-    await editor.previewWeb(project, candidate, digest, account);
-    const state = await editor.previewSchedule(project, candidate, digest, account, schedule);
+    const targetId = await prepareXhsEditor(editor, project, candidate, digest, account);
+    const state = await withXhsEditor(targetId, () => editor.previewSchedule(project, candidate, digest, account, schedule));
     requireThat(state.schedulePreview?.requested === schedule && state.imageOrderVerified === true, '未能确认图序或定时时间');
     return { state: 'editor_verified' };
   }
   if (operation === 'submit') {
-    await publishing.submitSchedule(project, candidate, digest, account, schedule,
-      { strictDedupe: true, keepManagerOpen: false });
+    const targetId = originalXhsEditor(project) ?? await findExistingXhsEditor(editor, candidate, account);
+    await withXhsEditor(targetId, () => publishing.submitSchedule(project, candidate, digest, account, schedule,
+      { strictDedupe: true, keepManagerOpen: false }));
     const attempt = readJson(project.scheduleAttemptFile);
     requireThat(attempt.platformConfirmed === true, '平台定时结果待核对');
     return { state: 'scheduled', noteId: attempt.noteId, verifiedAt: attempt.checkedAt };

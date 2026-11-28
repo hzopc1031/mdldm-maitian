@@ -9,6 +9,7 @@ import { createXhsPublishing, xhsPublishingPage } from '../src/xhs-publishing.mj
 import { completeManager, creatorOrigin } from '../src/xhs-creator-dom.mjs';
 import { parseAccount, joinCreatorNotes, rankComments } from '../src/xhs-analytics.mjs';
 import { createXhsAnalyticsCache, linkAnalyticsNotes } from '../src/xhs-analytics-cache.mjs';
+import { findExistingXhsEditor } from '../src/xhs-editor-session.mjs';
 
 const directory = process.env.MAITIAN_XHS_SOURCE ?? path.join(os.homedir(), 'Documents/ChatGPT/手机监控/maitian-xhs-local');
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'maitian-xhs-selftest-'));
@@ -18,6 +19,29 @@ const noteId = '0123456789abcdef01234567';
 const actor = { sessionId: 'fixture-session' };
 const tomorrow = new Date(Date.now() + 2 * 86400_000).toISOString().slice(0, 10);
 const scheduledFor = tomorrow + 'T13:14:00+08:00';
+
+const editorTabs = ['a','b','c'].map(letter => ({ id: letter.repeat(32), type: 'page',
+  url: 'https://creator.xiaohongshu.com/publish/publish?target=image' }));
+const checkEditor = { async findApprovedEditor(shim, cdp) {
+  const [tab] = await shim.adoptTargets();
+  if (!await cdp.evaluate(tab, 'fixture')) throw Object.assign(Error('wrong form'), { name: 'XhsReviewError' });
+} };
+let startedProbes = 0;
+const findTab = matches => findExistingXhsEditor(checkEditor, {}, 'Fixture', {
+  list: async () => [...editorTabs, { ...editorTabs[0], url: 'https://creator.xiaohongshu.com/new/home' }],
+  inspect: (id, probe) => probe(async () => {
+    startedProbes++;
+    await wait(1);
+    assert.equal(startedProbes, 3);
+    if (id === editorTabs[0].id) throw new Error('fixture stalled tab');
+    return matches.includes(id);
+  }),
+});
+assert.equal(await findTab([editorTabs[1].id]), editorTabs[1].id);
+startedProbes = 0;
+await assert.rejects(findTab([editorTabs[1].id, editorTabs[2].id]), /多个编辑页/);
+startedProbes = 0;
+await assert.rejects(findTab([]), /1 个编辑页未响应/);
 
 function chunk(name, bytes) {
   const result = Buffer.alloc(bytes.length + 12);
@@ -93,9 +117,11 @@ try {
   await assert.rejects(service.start({ ...draft, id: 'duplicate-slot', scheduledFor: tomorrow + 'T12:00:00+08:00' }).then(record =>
     service.start({ action: 'preview', id: record.id, digest: record.digest, actor })), /已有稿件或提交回执/);
   await assert.rejects(service.start({ action: 'submit', id, digest, actor, authorizationRef: 'fixture-approval' }), /先在编辑器核对/);
-  await service.start({ action: 'preview', id, digest, actor });
+  const previewActor = { ...actor, runtime: 'codex' };
+  await service.start({ action: 'preview', id, digest, actor: previewActor });
   await waitDone();
   assert.equal(get(id).state, 'editor_verified');
+  assert.deepEqual(get(id).operations.at(-1).actor, previewActor);
   await assert.rejects(service.start({ action: 'submit', id, digest, actor }), /用户授权引用/);
   unconfirmed = true;
   await service.start({ action: 'submit', id, digest, actor, authorizationRef: 'fixture-approval' });

@@ -3,6 +3,7 @@
 import { spawn, execFileSync } from 'node:child_process';
 import os from 'node:os'; import path from 'node:path'; import fs from 'node:fs';
 import { config } from './feishu.mjs';
+import { chromeTargetScope } from './chrome-target-scope.mjs';
 
 const PORT = config.chromePort || 9333;
 export const PROFILE = (config.chromeProfile || '~/publish-hub/chrome-profile').replace(/^~/, os.homedir());
@@ -59,9 +60,19 @@ async function doConnect() {
 }
 function raw(method, params = {}, sessionId) {
   return new Promise((resolve, reject) => {
-    const id = ++seq; waiting.set(id, { resolve, reject });
-    ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
-    setTimeout(() => { if (waiting.has(id)) { waiting.delete(id); reject(new Error(`${method} 超时`)); } }, 180000).unref();
+    const id = ++seq;
+    const timer = setTimeout(() => {
+      waiting.delete(id);
+      reject(new Error(`${method} 超时`));
+    }, chromeTargetScope.getStore()?.commandTimeoutMs ?? 180_000).unref();
+    const failed = error => { clearTimeout(timer); reject(error); };
+    waiting.set(id, { resolve: result => { clearTimeout(timer); resolve(result); }, reject: failed });
+    try {
+      ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+    } catch (error) {
+      waiting.delete(id);
+      failed(error);
+    }
   });
 }
 function tabOf(id) { const t = tabs.get(id); if (!t) throw new Error(`No tab with id: ${id}.`); return t; }
@@ -82,6 +93,7 @@ export const chrome = {
       await connect();
       const { targetId } = await raw('Target.createTarget', { url: url || 'about:blank', background: !active });
       const id = nextTab++; tabs.set(id, { targetId }); byTarget.set(targetId, id);
+      chromeTargetScope.getStore()?.onCreate?.(targetId, url);
       return { id, url, windowId: 1 };
     },
     async get(id) {
@@ -106,7 +118,10 @@ export const chrome = {
 // 认领专用 Chrome 里已经开着的页面（别的进程填好的发帖页），返回本进程可用的 tabId
 export async function adoptTargets(re) {
   await connect();
-  const { targetInfos } = await raw('Target.getTargets');
+  const targetId = chromeTargetScope.getStore()?.targetId;
+  const { targetInfos } = targetId
+    ? { targetInfos: [(await raw('Target.getTargetInfo', { targetId })).targetInfo] }
+    : await raw('Target.getTargets');
   return targetInfos.filter(t => t.type === 'page' && re.test(t.url)).map(t => {
     let id = byTarget.get(t.targetId);
     if (id == null) { id = nextTab++; tabs.set(id, { targetId: t.targetId }); byTarget.set(t.targetId, id); }
