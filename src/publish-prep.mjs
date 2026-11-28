@@ -116,6 +116,7 @@ export function normalizePrep(input, config = {}, columns) {
 }
 export function prepCommand(platform, kind, { script, jobFile }) {
   if (!['xhs', 'wechat'].includes(platform) || !['check', 'execute', 'draft', 'publish'].includes(kind)) throw new Error('只支持检查、填写、存草稿和显式发布');
+  if(platform==='wechat'&&kind==='publish')throw Error('公众号仅存草稿，不能发布');
   if(platform==='wechat'&&kind==='execute')return [fileURLToPath(new URL('./prep-wechat-run.mjs',import.meta.url)),script,jobFile];
   if(platform==='xhs'&&kind==='publish')return [script,'post','--job',jobFile,'--account','ai','--submit'];
   // 小红书草稿：填完后由 skill 关闭浏览器，页面关闭即自动存草稿（官方页面没有存草稿按钮）。

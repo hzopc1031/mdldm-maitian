@@ -51,7 +51,7 @@ async function assertFree(port) {
   });
 }
 export async function withL1Browser(config, fn, platform = 'xhs') {
-  if(platform==='x'&&config._sharedXRoute){const {withSharedXBrowser}=await import('./x-shared-browser.mjs');return withSharedXBrowser(config._sharedXRoute,fn);}
+  if(platform==='x'&&config._sharedXRoute){const {withSharedXBrowser}=await import('./x-shared-browser.mjs');return withSharedXBrowser(config._sharedXRoute,fn,{newWindow:true});}
   const { profile, port, binary } = browserSettings(config, platform);
   await assertFree(port);
   fs.mkdirSync(profile, { recursive: true });

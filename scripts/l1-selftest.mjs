@@ -22,6 +22,10 @@ function run(args, expected = 0, overrides = {}) {
   assert.equal(result.status, expected, result.error?.message || result.stderr);
 }
 const fixture = JSON.parse(fs.readFileSync(path.join(root, 'examples/x-sample.json'), 'utf8'));
+// Platform selection is explicit now: imports must not silently enable a platform.
+fs.writeFileSync(config,JSON.stringify({xHandle:fixture.account}));
+const selection=new DatabaseSync(database);selection.exec('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY,value TEXT)');
+selection.prepare('INSERT OR REPLACE INTO meta VALUES (?,?)').run('l1:platform-selection',JSON.stringify(['x']));selection.close();
 function copy(name, edit) {
   const input = structuredClone(fixture); edit(input);
   const file = path.join(folder, `${name}.json`); fs.writeFileSync(file, JSON.stringify(input)); return file;
@@ -44,7 +48,7 @@ try {
   run(['scripts/import-x-public.mjs', 'examples/x-sample.json']);
   assert.deepEqual(counts(), before);
   const report = fs.readFileSync(path.join(reports, 'daily/2026-11-17.md'), 'utf8');
-  assert.match(report, /示例 \/ 假数据/); assert.match(report, /较上次实测新增：暂无/); assert.match(report, /456/); assert.match(report, /TwoPeanuts/);
+  assert.match(report, /示例 \/ 假数据/); assert.match(report, /较上次实测新增：暂无/); assert.match(report, /456/); assert.ok(report.includes(fixture.account));
   assert.equal(fs.readFileSync(path.join(reports, 'latest.md'), 'utf8'), report);
   output.push(`PASS 初次入库 ${JSON.stringify(before)}；重复导入行数不变；NULL/quotes/UTC分钟/快照未知日期/日报均正确。`);
 

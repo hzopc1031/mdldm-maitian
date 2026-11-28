@@ -11,9 +11,13 @@ const db=new DatabaseSync(':memory:');db.exec('CREATE TABLE tasks(episode_id TEX
 let child,count=0;const opts={db,home,root:home,config:{},env:{MAITIAN_LOCAL_SKILLS:home},spawnChild:(bin,args)=>{count++;assert.equal(args.includes('--submit'),false);child=new EventEmitter();child.stdout=new EventEmitter();child.stderr=new EventEmitter();return child;}};
 let prep=createPrepService(opts);const complete=receipt=>{child.stdout.emit('data',JSON.stringify(receipt));child.emit('close',0);};
 try{
- for(const p of ['x','xhs','wechat']){assert.throws(()=>prepCommand(p,'publish',{script:'s',jobFile:'j'}),/不能发布/);assert.throws(()=>acceptPrepResult(p,'publish',0,{ok:true,submitted:true}),/不能发布/);}
+ // XHS explicit publishing was added after this original no-submit test. Keep
+ // the real current boundary: WeChat forbids publishing; X uses its own adapter.
+ assert.throws(()=>prepCommand('wechat','publish',{script:'s',jobFile:'j'}),/不能发布/);
+ assert.throws(()=>prepCommand('x','publish',{script:'s',jobFile:'j'}));
+ assert.ok(prepCommand('xhs','publish',{script:'s',jobFile:'j'}).includes('--submit'));
  const r=prep.create({platform:'xhs',title:'仅填写',content:'离线替身',images:[image]});prep.start(r.id,'check');complete({ok:true,offlineOnly:true});const before=count;
- for(const kind of ['publish','submit'])assert.throws(()=>prep.start(r.id,kind,undefined,{reference:'any',checkedDigest:prep.get(r.id).checkedDigest}),/PUBLISH_DISABLED/);
+ assert.throws(()=>prep.start(r.id,'submit')); // Current contract supports explicit XHS publish, not the retired reference field.
  assert.equal(count,before);assert.equal(JSON.parse(fs.readFileSync(prep.jobFile(r.id))).submit,false);
  prep.start(r.id,'execute');complete({ok:true,submitted:false,dryRun:true});assert.equal(prep.get(r.id).state,'awaiting_user');
  assert.equal(prep.start(r.id,'execute').state,'awaiting_user');assert.equal(count,before+1);
@@ -24,5 +28,5 @@ try{
  assert.equal(publicXhsUrl('https://www.xiaohongshu.com/explore/0123456789abcdef01234567?token=private'),null);
  const running=prep.create({platform:'x',content:'old running'});for(let i=0;i<32;i++)prep.create({platform:'x',content:'newer '+i});
  db.prepare('UPDATE publish_preparations SET record=? WHERE id=?').run(JSON.stringify({...running,state:'running'}),running.id);prep=createPrepService(opts);assert.equal(prep.get(running.id).state,'unknown');assert.throws(()=>prep.start(running.id,'execute'));
- console.log('PUBLICATION OFFLINE PASS: publish/submit rejected before spawn; fixed submit:false; old submitted/published records read-only; original window and restart/unknown interlocks retained.');
+ console.log('PUBLICATION OFFLINE PASS: unsupported submit rejected; WeChat publish command rejected; preparation snapshot submit:false; old submitted/published records read-only; original window and restart/unknown interlocks retained.');
 }finally{db.close();}

@@ -97,8 +97,9 @@ export function launchL1(action, { root, env = process.env, spawnChild = spawn, 
       if (message.stage === 'checking_login' && rec.loginState === 'logged_out') delete rec.loginState;
       if (message.stage === 'identity_confirmed') rec.loginState = 'logged_in';
       if (message.stage==='discovering' && Number.isSafeInteger(message.round) && message.round>0 && message.round<=120) rec.progress.message += `（第 ${message.round} 轮）`;
+      if(message.stage==='discovering'&&Number.isSafeInteger(message.completed)&&message.completed>=0&&message.completed<=100000)rec.progress.message+=`，已找到 ${message.completed} 篇目标作品`;
       if (message.stage==='reading_posts' && Number.isSafeInteger(message.total) && message.total>=0 && message.total<=100000 && Number.isSafeInteger(message.completed) && message.completed>=0 && message.completed<=message.total) rec.progress.message += `（${message.completed}/${message.total} 篇）`;
-      if (['waiting_login','checking_login','login_required'].includes(message.stage) && Number.isSafeInteger(message.timeoutMs) && message.timeoutMs > 0 && message.timeoutMs <= 86400000) {
+      if (['waiting_login','checking_login','login_required','collecting'].includes(message.stage) && Number.isSafeInteger(message.timeoutMs) && message.timeoutMs > 0 && message.timeoutMs <= 86400000) {
         rec.progress.deadline = new Date(Date.now() + message.timeoutMs).toISOString();
       }
       save({ ...rec });

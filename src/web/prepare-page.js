@@ -1,7 +1,7 @@
 import {xPublishControls,bindXPublishControls} from './x-publish-controls.js';
 const time=at=>at&&Number.isFinite(Date.parse(at))?new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'short',timeStyle:'short'}).format(new Date(at)):'时间未记录';
 const short=id=>String(id).slice(0,8);
-const tag=(esc,item)=>`<span class="status-tag" data-state="${esc(item.state)}" data-record-id="${esc(item.recordId??'')}">${esc(item.name)}${item.platform==='x'&&item.account?' @'+esc(item.account):''} · ${esc(item.label)}</span>`;
+const tag=(esc,item)=>`<span class="status-tag" data-state="${esc(item.state)}" data-record-id="${esc(item.recordId??'')}">${esc(item.name)}${item.platform==='x'&&item.account?' @'+esc(item.account):''} · ${esc(item.label)}</span>${item.publicUrl?` <a href="${esc(item.publicUrl)}" target="_blank" rel="noopener noreferrer">查看原帖</a>`:""}`;
 const reference=(esc,item)=>`<span class="note">${esc(short(item.rowId))}${item.recordId?' / '+esc(short(item.recordId)):''}</span>`;
 let activeColumn='全部',lastData=null;
 // The page shell also invokes initialization on resize. Bind each DOM root once;

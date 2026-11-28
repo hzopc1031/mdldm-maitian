@@ -11,6 +11,15 @@ export const STATUS_LABELS=Object.freeze({
 });
 export const statusLabel=state=>STATUS_LABELS[state]??STATUS_LABELS.unknown;
 const problem=state=>['failed','check_failed','unknown','submitted','already_exists'].includes(state)||!Object.hasOwn(STATUS_LABELS,state);
+function publicRecordUrl(record,state){
+  if(state!=='published'||typeof record?.url!=='string')return null;
+  try{
+    const u=new URL(record.url);if(u.protocol!=='https:'||u.username||u.password||u.port||u.search||u.hash)return null;
+    if(record.platform==='x'&&u.hostname==='x.com'&&/^\/[A-Za-z0-9_]{1,15}\/status\/\d+$/.test(u.pathname))return u.href;
+    if(record.platform==='xhs'&&['www.xiaohongshu.com','xiaohongshu.com'].includes(u.hostname)&&/^\/(?:explore|discovery\/item)\/[a-f0-9]{24}$/i.test(u.pathname))return u.href;
+  }catch{}
+  return null;
+}
 
 export function prepStatus({posts=[],records=[],xAccountId,columns=prepColumns,catalog=PLATFORM_CATALOG,config={},selected=[],capabilities={},secrets=[]}={}) {
   if(xAccountId){
@@ -33,7 +42,7 @@ export function prepStatus({posts=[],records=[],xAccountId,columns=prepColumns,c
     }):null;
     return {platform,name:names.get(platform)??clean(platform),state,label:statusLabel(state),recordId:record?.id??null,
       accountId:platform==='x'?(record?.accountId||extra.accountId||'default'):null,account:record?.account??record?.publication?.account??null,
-      canActivate:platform==='xhs'&&state==='awaiting_user'&&!record?.windowReleased&&!!record?.id,detail};
+      canActivate:platform==='xhs'&&state==='awaiting_user'&&!record?.windowReleased&&!!record?.id,publicUrl:publicRecordUrl(record,state),detail};
   }
   const rows=posts.map(post=>({id:post.id,kind:'post',title:clean(post.master?.title||'未命名原稿'),at:post.createdAt??null,
     xTarget:!post._hideX&&post.editions?.x&&post.generation?.state!=='running'&&!/^【测试/.test(post.master?.title||'')?{accountId:post.accountId||'default',pinned:!!post.editions.x.preparationId,canStart:['editing','prepared','checked'].includes(byRecord.get(post.editions.x.preparationId)?.state??post.editions.x.state??'editing')}:null,

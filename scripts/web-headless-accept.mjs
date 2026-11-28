@@ -16,6 +16,21 @@ const width=Number(process.env.MAITIAN_QA_WIDTH || 1440);
 // 本机 Chrome CLI 会把更窄的窗口钳到 504px，截图却裁成请求尺寸，不能冒充手机验收。
 if(!Number.isInteger(width) || width<540 || width>3840)throw new Error('QA width must be an integer between 540 and 3840; narrower mobile viewports need device emulation');
 fs.mkdirSync(output,{recursive:true});
+// Every scenario gets its own process/database/config. Earlier all-in-one runs let
+// account, authentication and publication fixtures contaminate subsequent cases.
+if(tests.length>1){
+ const all={at:new Date().toISOString(),mode:'independent real-browser scenarios; isolated data, no platform submission',results:[]};
+ for(const test of tests){
+  const childOut=path.join(output,test);let log='';
+  const child=spawn(process.execPath,[path.resolve('scripts/web-headless-accept.mjs'),test],{cwd:process.cwd(),env:{...process.env,MAITIAN_QA_OUT:childOut},windowsHide:true,stdio:['ignore','pipe','pipe']});
+  child.stdout.on('data',b=>{log+=b;});child.stderr.on('data',b=>{log+=b;});
+  const [code]=await once(child,'close');let evidence;
+  try{evidence=JSON.parse(fs.readFileSync(path.join(childOut,'results.json'),'utf8'));}catch{evidence={results:[{test,ok:false,detail:'scenario produced no report',code}]};}
+  fs.writeFileSync(path.join(output,test+'.log'),log);all.results.push(...evidence.results);console.log(JSON.stringify({test,ok:code===0&&evidence.results.every(r=>r.ok),code}));
+  fs.writeFileSync(path.join(output,'results.json'),JSON.stringify(all,null,2));
+ }
+ process.exit(all.results.some(r=>!r.ok)?1:0);
+}
 const folder=fs.mkdtempSync(path.join(os.tmpdir(),'maitian-render-'));
 const fixtureImage=path.join(folder,'draft-fixture.png');
 fs.writeFileSync(fixtureImage,Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6WQAAAABJRU5ErkJggg==','base64'));
@@ -69,7 +84,7 @@ if(tests.includes('x-native-login')||tests.includes('x-shared-accounts')){
  registerHooks({load(url,context,next){const result=next(url,context);return url.endsWith('/src/l1-web.mjs')?{...result,source:String(result.source).replace('spawnChild = spawn','spawnChild = globalThis.__maitianQaSpawn || spawn')}:result;}});
 }
 const {handle}=await import('../src/web.mjs');
-let current, report, columnWrites=0, accountWrites=0, publishWrites=0, fixturePost, fixtureTarget, commentWrites=0, violations=[];
+let current, report, columnWrites=0, accountWrites=0, publishWrites=0, fixturePost, fixtureTarget, commentWrites=0, violations=[];const authTargets=[];
 // Added only to test responses; the production HTML and handler are unchanged.
 function browserChecks(test, image) {
   const options=JSON.stringify({test,image,width});
@@ -78,7 +93,7 @@ function browserChecks(test, image) {
     addEventListener('unhandledrejection',()=>sessionStorage.setItem('qa-error','unhandled rejection'));
     const check=(ok,name)=>{if(!ok)throw new Error(name);};
     const wait=async fn=>{for(let i=0;i<100;i++){if(fn())return;await new Promise(r=>setTimeout(r,100));}throw new Error('render wait');};
-    const finish=async(ok,detail)=>{document.documentElement.dataset.qa=ok?'PASS':'FAIL';await fetch('/__qa/report',{method:'POST',body:JSON.stringify({ok,detail,viewport:{innerWidth,clientWidth:document.documentElement.clientWidth,scrollWidth:document.documentElement.scrollWidth}})});};
+    const finish=async(ok,detail)=>{document.documentElement.dataset.qa=ok?'PASS':'FAIL';await fetch('/__qa/report',{method:'POST',body:JSON.stringify({ok,detail,path:location.pathname+location.hash,viewport:{innerWidth,clientWidth:document.documentElement.clientWidth,scrollWidth:document.documentElement.scrollWidth}})});};
     try {
       check(innerWidth<=width && innerWidth>=width-24,'actual viewport fits screenshot; native window borders may reduce client width');
       check(document.documentElement.scrollWidth<=document.documentElement.clientWidth+1,'no page-level horizontal overflow');
@@ -294,20 +309,13 @@ function browserChecks(test, image) {
         check(summary.scrollHeight<=summary.clientHeight+2,'summary not vertically clipped');
       }
       if(test==='prepare') {
-        check(document.body.innerText.includes('旧任务未保留底层回执'),'legacy WeChat receipt diagnosis');
-        check(!document.body.innerText.includes('尚未真实验收'),'no outdated X acceptance claim');
-        const record=document.querySelector('[data-prep-record="legacy-wechat-fixture"]');
-        check(record && record.querySelector('[data-prep="execute"]').disabled,'unknown remains non-retryable');
-        const published=document.querySelector('[data-prep-record="project-x-fixture"]');
-        check(published.innerText.includes('每日 AI 精选') && published.innerText.includes('AI 工具') && published.innerText.includes('AI 精选项目'),'project provenance rendered');
-        check(published.querySelector('a[href="https://x.com/PeanutPair/status/456"]').textContent.includes('打开原帖'),'direct original link');
-        for (const [key, value] of [['category','AI 工具'], ['column','每日 AI 精选']]) {
-          const filter=document.querySelector(`[data-prep-filter="${key}"]`);
-          filter.value=value;filter.dispatchEvent(new Event('change',{bubbles:true}));
-          check(record.hidden && !published.hidden,`${key} filter applied`);
-          filter.value='';filter.dispatchEvent(new Event('change',{bubbles:true}));
-          check(!record.hidden,`${key} filter cleared`);
-        }
+        const data=await(await fetch('/api/prep/status')).json();
+        const legacy=document.querySelector('[data-record-id="legacy-wechat-fixture"]');
+        check(legacy?.dataset.state==='unknown','legacy unknown shown and preserved');
+        check(!legacy.closest('[data-status-row]').querySelector('[data-x-publish]'),'legacy unknown offers no resend');
+        check(document.querySelector('[data-failure-record="legacy-wechat-fixture"]'),'unknown failure details visible');
+        check(data.rows.some(r=>r.id==='project-x-fixture'),'published fixture appears in real status API');
+        check(document.querySelector('a[href="https://x.com/PeanutPair/status/456"]'),'observed original permalink retained');
       }
       if(test.endsWith('system')) {
         for(const label of ['账号与采集','更新今日作品数据','采集范围与运行说明'])check(document.body.innerText.includes(label),label);
@@ -315,40 +323,15 @@ function browserChecks(test, image) {
         check(!!wechat,'WeChat login entry');
         check(document.querySelectorAll('[data-act]').length===(test==='enabled-system'?9:6),'one login and one collection entry per platform; advanced checks retained');
         const a=document.querySelector('a[href="#/prepare"]');check(!!a,'prepare link');a.click();
-        await wait(()=>!!document.querySelector('#prep-form'));check(location.hash==='#/prepare','button navigation');
+        await wait(()=>!!document.querySelector('.status-page'));check(location.hash==='#/prepare','button navigation');
         location.hash='#/system';await wait(()=>document.querySelector('.h1')?.textContent==='账号与采集');
       }
       if(test==='prepare-flow') {
-        const form=document.querySelector('#prep-form');
-        check(!form.querySelector('[name=target]:checked'),'no platform chosen by default');
-        form.elements.sourceTitle.value='隔离原稿标题';form.elements.sourceContent.value='隔离文图草稿\n完整第二段';
-        for(const target of form.querySelectorAll('[name=target]'))target.click();
-        const edition=p=>form.querySelector('[data-edition="'+p+'"]');
-        edition('x').querySelector('[data-draft-paths]').value=image;
-        edition('x').querySelector('[data-draft-test]').checked=true;
-        const article=edition('wechat').querySelector('[data-draft-content]');
-        article.value='公众号独立文章';article.dispatchEvent(new Event('input',{bubbles:true}));
-        edition('wechat').querySelector('[data-draft-caption]').value='独立摘要';
-        form.requestSubmit();await wait(()=>document.querySelector('#prep-message')?.textContent.includes('选择 1–9 张图片'));
-        check((await (await fetch('/api/prep')).json()).records.length===0,'validate all drafts before saving');
-        edition('xhs').querySelector('[data-draft-paths]').value=image;
-        edition('xhs').querySelector('[data-draft-topics]').value='测试，编辑';
-        form.requestSubmit();await wait(()=>!!document.querySelector('a[href^="/api/prep/bundle"]'));
-        const b=document.querySelector('a[href^="/api/prep/bundle"]'),r=await fetch(b.getAttribute('href'));
-        check(r.ok && r.headers.get('content-type')==='application/zip','bundle download');
-        check(new DataView(await r.arrayBuffer()).getUint32(0,true)===0x04034b50,'ZIP signature');
-        const data=await (await fetch('/api/prep')).json();check(data.records.length===3,'three selected drafts');
-        check(data.records.every(record=>record.state==='prepared'),'no platform writes');
-        const getJob=async platform=>await (await fetch('/api/prep/job?id='+data.records.find(record=>record.platform===platform).id)).json();
-        const [x,xhs,wechat]=await Promise.all(['x','xhs','wechat'].map(getJob));
-        check(x.images.length===1 && x.content.includes('完整第二段'),'X inherits original and uses its own image');
-        check(xhs.images.length===1 && xhs.topics.join('、')==='测试、编辑','XHS has its own topics and images');
-        check(wechat.content==='公众号独立文章' && wechat.caption==='独立摘要' && !wechat.images.length,'WeChat has its own copy and abstract');
-        form.requestSubmit();await wait(()=>!form.querySelector('button[type=submit]').disabled);
-        check((await (await fetch('/api/prep')).json()).records.length===3,'repeated save deduplicates');
-        check(Object.values(data.capabilities).every(c=>!c.browserEnabled),'platform execution stays disabled');
-        const xButton=document.querySelector('[data-prep="execute"][data-platform="x"]');
-        check(xButton?.disabled&&xButton.textContent==='填写 X 文图编辑器','X editor requires configured authorization');
+        check(!!document.querySelector('[data-copy-prompt]'),'AI intake instruction entry');
+        const prompt=await(await fetch('/api/prep/ai-prompt')).text();
+        check(prompt.includes('/api/prep/')&&prompt.includes('/api/comments'),'live posting and comment instructions');
+        check(!document.querySelector('#prep-form'),'retired manual form is not required by current read-only page');
+        check(document.querySelector('[data-column-manage]'),'column management remains reachable');
       }
       check(!sessionStorage.getItem('qa-error'),'no uncaught JS errors');
       await finish(true,test+'：真实Chrome渲染、表单POST、cookie登录保持、刷新与交互');
@@ -356,6 +339,10 @@ function browserChecks(test, image) {
   }.toString()})(${options});</script>`;
 }
 const server=http.createServer(async(req,res)=>{
+  if(req.url==='/auth'&&req.method==='POST'){
+    let raw='';for await(const b of req)raw+=b;authTargets.push(new URLSearchParams(raw).get('returnTo'));
+    req=Object.assign(Object.create(req),{[Symbol.asyncIterator]:async function*(){yield Buffer.from(raw);}});
+  }
   if(req.url.startsWith('/__qa/schedule-state?')&&current==='midnight-schedule'){
     const state=new URL(req.url,'http://127.0.0.1').searchParams.get('state');
     if(state==='missing')fs.rmSync(schedulerFixture,{force:true});
@@ -373,7 +360,7 @@ const server=http.createServer(async(req,res)=>{
   if(req.url==='/__qa/comment-dom'&&['comments','x-publication-proof'].includes(current)){res.writeHead(200,{'content-type':'text/javascript'});res.end(fs.readFileSync(path.resolve('src/x-comment-dom.mjs')));return;}
   if(req.url==='/__qa/report') {
     let body='';for await(const d of req)body+=d;
-    try {const value=JSON.parse(body); report={ok:value.ok===true,detail:String(value.detail).slice(0,300),viewport:value.viewport};}catch{report={ok:false,detail:'invalid QA report'};}
+    try {const value=JSON.parse(body); report={ok:value.ok===true,detail:String(value.detail).slice(0,300),path:value.path,viewport:value.viewport};}catch{report={ok:false,detail:'invalid QA report'};}
     res.end('ok');return;
   }
   if((req.url.startsWith('/api/action')&&!['x-native-login','x-shared-accounts'].includes(current)) || (req.method==='POST' && req.url!=='/auth' && req.url!=='/api/prep' && !(['x-native-login','x-shared-accounts'].includes(current)&&req.url==='/api/action') && !(current==='comments'&&req.url==='/api/comments') && !(current==='x-publish-accounts'&&req.url==='/api/prep/posts') && !(current==='x-accounts'&&req.url==='/api/l1/x-accounts') && !(current.startsWith('columns')&&req.url==='/api/prep/columns'))) {
@@ -467,7 +454,7 @@ try {
     const [code]=await once(child,'close');clearTimeout(timer);
     if(test==='prepare')db.prepare('DELETE FROM publish_preparations WHERE id IN (?,?)').run('legacy-wechat-fixture','project-x-fixture');
     const writesOk=(!test.startsWith('columns')||columnWrites===2)&&(test!=='x-accounts'||accountWrites===2)&&(test!=='x-publish-accounts'||publishWrites===1)&&(test!=='comments'||commentWrites===1)&&(test!=='x-native-login'||nativeFixture.launches===2&&nativeFixture.confirms===2&&nativeFixture.cancels===1&&nativeFixture.open);
-    const result={test,ok:code===0&&!timedOut&&report?.ok===true&&fs.existsSync(shot)&&writesOk,code,detail:!writesOk?`Unexpected write counts columns=${columnWrites}, accounts=${accountWrites}, comments=${commentWrites}; ${report?.detail||'no browser report'}`:report?.detail || 'browser did not confirm assertions',...(test.startsWith('columns')?{columnWrites}:{}),viewport:report?.viewport,screenshot:shot};
+    const result={test,ok:code===0&&!timedOut&&report?.ok===true&&fs.existsSync(shot)&&writesOk,code,requestedTarget:target,authTargets,path:report?.path,detail:!writesOk?`Unexpected write counts columns=${columnWrites}, accounts=${accountWrites}, comments=${commentWrites}; ${report?.detail||'no browser report'}`:report?.detail || 'browser did not confirm assertions',...(test.startsWith('columns')?{columnWrites}:{}),viewport:report?.viewport,screenshot:shot};
     evidence.results.push(result);console.log(JSON.stringify(result));
     if(test.startsWith('columns'))db.prepare('DELETE FROM publish_columns WHERE name IN (?,?)').run('AI验收栏目','AI案例库');
   }

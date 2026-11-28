@@ -5,7 +5,7 @@ import {visibleXIdentity} from './l1-x-dom.mjs';
 import {reportL1Progress} from './l1-progress.mjs';
 import {xPageExpression} from './x-rendered-text.mjs';
 export async function sharedXDriver(){return import(pathToFileURL(path.join(xSkillRoot(),'scripts/lib/cdp.mjs')).href);}
-export async function withSharedXBrowser(routeInput,fn,{driver,connect,wait=ms=>new Promise(r=>setTimeout(r,ms))}={}){
+export async function withSharedXBrowser(routeInput,fn,{driver,connect,wait=ms=>new Promise(r=>setTimeout(r,ms)),newWindow=false}={}){
  const route=sharedXRoute(routeInput.key);
  if(!sameXProfile(route.profile,routeInput.profile)||route.port!==routeInput.port||route.handle.toLowerCase()!==routeInput.handle.toLowerCase())throw Error('X共享入口与公开注册表不一致');
  driver||=await sharedXDriver();
@@ -17,7 +17,7 @@ export async function withSharedXBrowser(routeInput,fn,{driver,connect,wait=ms=>
  try{
   browser=await connect(route.profile,route.port);
   if(browser.pid!==started.pid)throw Error('X共享浏览器连接身份变化');
-  target=(await browser.send('Target.createTarget',{url:'about:blank'})).targetId;
+  target=(await browser.send('Target.createTarget',{url:'about:blank',...(newWindow?{newWindow:true}:{})})).targetId;
   if(!target)throw Error('未取得本轮X独立标签');
   const {sessionId}=await browser.send('Target.attachToTarget',{targetId:target,flatten:true});
   if(!sessionId)throw Error('未取得本轮X独立会话');

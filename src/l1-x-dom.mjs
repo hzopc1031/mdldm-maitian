@@ -84,7 +84,8 @@ export function visibleXMetricLabel(id, account) {
 export function scrollXProfile() {
   const el = document.scrollingElement || document.documentElement;
   const atEnd = el.scrollTop + innerHeight >= el.scrollHeight - 12;
-  window.scrollBy({ top: Math.max(400, innerHeight * 0.7), behavior: 'smooth' });
+  // Smooth animation stops in hidden Chrome tabs; discovery must progress there too.
+  window.scrollBy({ top: Math.max(400, innerHeight * 0.7), behavior: 'instant' });
   return atEnd;
 }
 
