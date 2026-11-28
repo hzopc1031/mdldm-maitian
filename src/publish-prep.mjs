@@ -19,6 +19,27 @@ import {skillText,skillError,stderrTail} from './prep-skill-errors.mjs';
 import {accountId,xAccountConfig} from './x-accounts.mjs';
 
 export const BROWSER_BLOCK = '此平台的专用浏览器操作已由本地配置停用；不会改用其它账号、profile 或旧发布引擎。';
+function xTextTimeoutBeforeSubmit(folder, operation, finishedAt, error) {
+  if (error !== 'CDP 超时：Runtime.evaluate') return null;
+  const started = Date.parse(operation.startedAt);
+  const finished = Date.parse(finishedAt);
+  if (!Number.isFinite(started) || !Number.isFinite(finished)) return null;
+  try {
+    const file = path.join(folder, 'x-editor.json');
+    const written = Math.floor(fs.statSync(file).mtimeMs);
+    const editor = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const opened = Date.parse(editor.at);
+    // The editor records each stage before proceeding, including before clicking Publish.
+    if (editor.stage !== 'fill-text' || editor.submitted !== false || editor.publishStartedAt ||
+        editor.publishUrl || editor.after || editor.before !== path.join(folder, 'x-editor-before.png') ||
+        !fs.existsSync(editor.before) || !Number.isFinite(opened) ||
+        opened < started || written < opened || written > finished) return null;
+    return { stage: editor.stage, editorStartedAt: editor.at, recordedAt: new Date(written).toISOString() };
+  } catch {
+    return null;
+  }
+}
+
 export function prepCapabilities(config = {}, env = process.env) {
   const root = env.MAITIAN_LOCAL_SKILLS || path.join(os.homedir(), '.dsh', 'skills');
   return Object.fromEntries(['x', 'xhs', 'wechat'].map(platform => {
@@ -259,15 +280,21 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
     if (!['execute','draft','publish'].includes(kind)) throw new Error('X 文图任务不运行本地 skill 离线检查');
     if (kind==='draft' && !cap.draft?.supported) throw new Error(cap.draft?.label||'X 草稿未启用');
     const file = jobFile(r.id);
+    const folder = path.dirname(file);
+    let timeoutProof;
     if (retryFailedAt !== undefined) {
       const previous = r.operations?.[0];
       if (kind !== 'publish' || !scoped._xAccountRoute || r.state !== 'unknown' ||
           r.operations?.length !== 1 || previous.kind !== 'publish' ||
           previous.state !== 'unknown' || previous.finishedAt !== retryFailedAt ||
-          r.finishedAt !== retryFailedAt || r.url || r.evidence ||
-          r.error !== '本次 Chrome 进程提前退出；拒绝复用其他浏览器' ||
-          fs.existsSync(path.join(path.dirname(file), 'x-editor.json'))) {
-        throw new Error('仅可恢复已确认在进入 X 编辑器前退出的首次发布');
+          r.finishedAt !== retryFailedAt || r.url || r.evidence) {
+        throw new Error('仅可恢复有证据确认未提交的首次 X 发布');
+      }
+      const earlyExit = r.error === '本次 Chrome 进程提前退出；拒绝复用其他浏览器' &&
+        !fs.existsSync(path.join(folder, 'x-editor.json'));
+      timeoutProof = previous.error === r.error && xTextTimeoutBeforeSubmit(folder, previous, retryFailedAt, r.error);
+      if (!earlyExit && !timeoutProof) {
+        throw new Error('仅可恢复有证据确认未提交的首次 X 发布');
       }
     } else {
       if (r.state === 'awaiting_user'||r.state === 'draft_saved'||r.state === 'published') return r;
@@ -283,19 +310,41 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
     if(scoped._xAccountRoute&&kind==='execute')throw Error('新增X账户请选择存草稿或明确发布，避免关闭窗口后丢失未保存正文');
     const profile = scoped.publishPrep.x.browserProfile, port=scoped.publishPrep.x.browserPort??9336;
     if (retryFailedAt !== undefined) r.operations[0].error ??= r.error;
-    r.state = 'running';
-    r.kind = kind;
-    const operation={kind,actor,...(retryFailedAt===undefined?{}:{retryFailedAt}),...(r.accountId?{accountId:r.accountId,account}:{}),startedAt:new Date().toISOString()};
-    r.operations=[...(r.operations??[]),operation];
-    delete r.error;
-    delete r.finishedAt;
-    save(r);
+    if (timeoutProof) r.operations[0].preSubmitFailure = timeoutProof;
+    function beginOperation(retryAt) {
+      r.state = 'running';
+      r.kind = kind;
+      const operation = { kind, actor, ...(retryAt === undefined ? {} : { retryFailedAt: retryAt }),
+        ...(r.accountId ? { accountId: r.accountId, account } : {}), startedAt: new Date().toISOString() };
+      r.operations = [...(r.operations ?? []), operation];
+      delete r.error;
+      delete r.finishedAt;
+      save(r);
+      return operation;
+    }
+    async function runEditor() {
+      const input = { account, profile, port, job, folder };
+      const options = { saveDraft: kind === 'draft', publish: kind === 'publish' };
+      return scoped._xAccountRoute && runX === fillXEditor
+        ? (await import('./l1-browser.mjs')).withL1Browser(scoped, async (page, connection) => runX(input, async () => connection, options), 'x')
+        : runX(input, undefined, options);
+    }
+    let operation = beginOperation(retryFailedAt);
     void (async () => {
       try {
-        const input={account,profile,port,job,folder:path.dirname(file)}, options={saveDraft:kind==='draft',publish:kind==='publish'};
-        const receipt = scoped._xAccountRoute&&runX===fillXEditor
-          ? await (await import('./l1-browser.mjs')).withL1Browser(scoped,async (page,connection)=>runX(input,async()=>connection,options),'x')
-          : await runX(input,undefined,options);
+        let receipt;
+        try {
+          receipt = await runEditor();
+        } catch (error) {
+          const finishedAt = new Date().toISOString();
+          const proof = kind === 'publish' && scoped._xAccountRoute && r.operations.length === 1 &&
+            xTextTimeoutBeforeSubmit(folder, operation, finishedAt, error.message);
+          if (!proof) throw error;
+          Object.assign(operation, { state: 'unknown', error: error.message, finishedAt, preSubmitFailure: proof });
+          // withL1Browser releases the first attempt's Chrome before the error reaches here.
+          operation = beginOperation(finishedAt);
+          receipt = await runEditor();
+        }
         if (kind === 'publish') {
           if (receipt?.submitted !== true || typeof receipt.url !== 'string' || !new RegExp(`^https://x\\.com/${account}/status/\\d+$`,'i').test(receipt.url)) {
             throw new Error('未读到 X 发布成功回执及公开链接，结果未确认；请到主页核对，勿重发');

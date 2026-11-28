@@ -159,6 +159,8 @@ request.json 的建稿例子（`column`、`scheduledAt`、`actor` 三项必填�
 
 失败详情保留原 code（兼容 skillCode）、message、hint、stderr 尾部和截图路径；缺字段显示未记录，不制造旧单证据。输出前复用 prep-skill-errors 的脱敏与4KB尾部限制，再经过 redactL1。截图仅展示路径，不自动读取原截图。现有建稿/生成/检查/填写/record/contract接口无删除和改名；契约仍 submit:false、finalPublishPlatforms:[]。
 
-### X 首次启动故障的单次恢复
+### X 首次发布的单次恢复
 
-先核对实际原帖。若首个发布操作在进入编辑器前结束，且工作台明确记录 Chrome 进程提前退出，可向原稿发送 `type:fill`、`platform:x`、`mode:publish`，并带原账户、原稿 ID 和 `retryFailedAt`。它必须是首次失败回执中的 `finishedAt`。原记录已有操作、平台证据或状态不符时拒绝恢复。成功接受请求后会在同一准备记录追加第二次操作。
+已有首次失败记录时，先核对实际原帖。若 Chrome 在进入编辑器前退出，或 `Runtime.evaluate` 超时时当次编辑器记录仍处于 `fill-text` 且无提交标记，可向原稿发送 `type:fill`、`platform:x`、`mode:publish`，并带原账户、原稿 ID 和 `retryFailedAt`。该时间必须是首次失败的 `finishedAt`。成功接受请求后会在同一准备记录追加第二次操作。
+
+新发帖在首次填写超时且有本次执行的未提交证据时，工作台等原专用 Chrome 释放后自行恢复一次。进入发布阶段、证据缺失或已有第二次操作时，结果仍未知就沿原记录只读核验。调用方以公开原帖为准。
