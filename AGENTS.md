@@ -69,3 +69,4 @@
 - 2026-11-28 X发布回执：Post成功toast或跳/home不等于已核验公开帖；保存提交意图/反馈/候选，独立自有只读标签严格核作者/全文/图片数/时间和真实status链接。unknown不得重发；原午摊用户已发后删除，记录保持unknown/一次提交。详证项目根evidence/x-publication-receipt-20261128/执行记录.md。
 
 - 2026-11-28 X正文emoji：真实页面用IMG alt呈现，innerText会漏；发表/评论/采集共用x-rendered-text.mjs，序列化必须用xPageExpression携带词法依赖。不删emoji/放宽比对；优先用本次已发对象原ID只读验证再报修好，不能只靠纯文本假DOM通过。新午摊published、原评论sent各一次提交保持，上一条已删不动。详见项目根evidence/x-publication-dom-20261128/执行记录.md。
+- 2026-11-28 零点任务修复：真实定义须通过官方automation工具注册，页面使用l1-schedule.mjs核存在/启用/目标/时刻/时区，旧data/l1-schedule.json的ACTIVE不能当当前定时证据。当前automation绑定本麦田会话，归档前迁移。注册不等于真实触发，采集按账户分别验收；未登录平台保持失败，不复制凭据。默认受限上下文Get-NetTCPConnection拒绝访问，正常审批后的原维护脚本成功，不能混称UAC或全机权限错误。详情docs/midnight-recovery-20261128.md与项目根evidence/midnight-recovery-20261128/执行记录.md。

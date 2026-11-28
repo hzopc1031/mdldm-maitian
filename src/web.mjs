@@ -30,6 +30,7 @@ import { configuredSummaries,accountSummary } from './l1-summary.mjs';
 import { displayNick } from './web-text.mjs';
 import {collectionKey} from './l1-collection-window.mjs';
 import {PLATFORM_CATALOG,platformById,selectedPlatforms,choosePlatform} from './platform-registry.mjs';
+import {readCollectionSchedule} from './l1-schedule.mjs';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.resolve(DIR, '..');
 const W = config.web || { port: 8787, key: '' };
@@ -42,7 +43,7 @@ const actions = [];   // 最近的操作（内存里）
 initXAccounts(db);
 const xActionKey=a=>a.platform==='x'&&a.accountId&&a.accountId!=='default'?`x:${a.accountId}`:a.platform;
 function collectionSchedule() {
-  try { const s=JSON.parse(fs.readFileSync(path.join(home,'data','l1-schedule.json'),'utf8'));return s.status==='ACTIVE' && s.automationId ? {enabled:true,time:'00:00',timezone:'Asia/Shanghai'} : {enabled:false}; } catch { return {enabled:false}; }
+  return readCollectionSchedule({home});
 }
 const prep = createPrepService({ db, config, home, root: ROOT, secrets: [W.key, W.widgetToken],canUseXAccount });
 const posts=createPostService({db,home,config,prep,canUseXAccount});

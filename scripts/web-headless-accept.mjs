@@ -8,7 +8,7 @@ import http from 'node:http';
 import {once,EventEmitter} from 'node:events';
 import {registerHooks} from 'node:module';
 import {spawn} from 'node:child_process';
-const supportedTests = ['unauth','invalid','home','traffic','system','prepare','prepare-flow','enabled-system','columns','columns-resize','x-accounts','x-publish-accounts','x-login-notice','x-native-login','x-shared-accounts','x-publication-proof','comments'];
+const supportedTests = ['unauth','invalid','home','midnight-schedule','traffic','system','prepare','prepare-flow','enabled-system','columns','columns-resize','x-accounts','x-publish-accounts','x-login-notice','x-native-login','x-shared-accounts','x-publication-proof','comments'];
 const tests = process.argv.length > 2 ? process.argv.slice(2) : supportedTests;
 if (tests.some(test => !supportedTests.includes(test))) throw new Error('Unknown browser acceptance scenario');
 const output=path.resolve(process.env.MAITIAN_QA_OUT || '_local-headless-accept');
@@ -21,6 +21,8 @@ const fixtureImage=path.join(folder,'draft-fixture.png');
 fs.writeFileSync(fixtureImage,Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6WQAAAABJRU5ErkJggg==','base64'));
 process.env.MAITIAN_HOME=folder; process.env.MAITIAN_DB=path.join(folder,'hub.db');
 process.env.MAITIAN_CONFIG=path.join(folder,'config.json');
+const schedulerFixture=path.join(folder,'codex/automations/midnight-fixture/automation.toml');
+if(tests.includes('midnight-schedule'))process.env.CODEX_HOME=path.join(folder,'codex');
 fs.writeFileSync(process.env.MAITIAN_CONFIG,'{}');
 const {config}=await import('../src/feishu.mjs');
 config.web={key:'isolated-render-fixture'}; // Public test fixture, never read the user's configuration.
@@ -87,11 +89,22 @@ function browserChecks(test, image) {
         login.value='invalid-test-fixture';document.querySelector('form').requestSubmit();return;
       }
       if(login) {login.value='isolated-render-fixture';document.querySelector('form').requestSubmit();return;}
-      await wait(()=>test==='home'||test==='x-accounts'&&location.pathname==='/'?!!document.querySelector('.hero'):!!document.querySelector('.h1'));
+      await wait(()=>test==='home'||test==='midnight-schedule'||test==='x-accounts'&&location.pathname==='/'?!!document.querySelector('.hero'):!!document.querySelector('.h1'));
       check(!document.body.innerText.includes('出错了：'),'no render error');
-      const expected=test==='home'||test==='x-accounts'&&sessionStorage.getItem('qa-account-home')?'/':test==='traffic'?'/p#/traffic':test==='comments'?'/p#/comments':test.endsWith('system')||test==='x-accounts'||test==='x-login-notice'||test==='x-native-login'||test==='x-shared-accounts'?'/p#/system':'/p#/prepare';
+      const expected=test==='home'||test==='midnight-schedule'||test==='x-accounts'&&sessionStorage.getItem('qa-account-home')?'/':test==='traffic'?'/p#/traffic':test==='comments'?'/p#/comments':test.endsWith('system')||test==='x-accounts'||test==='x-login-notice'||test==='x-native-login'||test==='x-shared-accounts'?'/p#/system':'/p#/prepare';
       check(location.pathname+location.hash===expected,'POST preserved route');
       if(!sessionStorage.getItem('qa-reloaded')){sessionStorage.setItem('qa-reloaded','1');location.reload();return;}
+      if(test==='midnight-schedule'){
+        const lights=()=>document.querySelector('.lights')?.textContent||'';
+        check(lights().includes('任务已丢失'),'stale ACTIVE does not claim enabled');
+        for(const [state,label] of [['ACTIVE','零点定时已启用'],['PAUSED','任务已暂停'],['missing','任务已丢失']]){
+          await fetch('/__qa/schedule-state?state='+state);await load();
+          check(lights().includes(label),'actual scheduler state: '+state);
+          const overview=await(await fetch('/api/overview')).json();
+          check(overview.health.schedule.enabled===(state==='ACTIVE'),'HTTP state agrees with rendered label');
+        }
+        await finish(true,'真实Chrome：旧ACTIVE标记、注册、暂停与删除均由真实定义读回，刷新准确呈现');return;
+      }
       if(test==='x-publication-proof'){
         const mod=await import('/__qa/publication-dom'),fixture=document.createElement('section');
         fixture.innerHTML='<div data-testid="toast" role="status">Your post was sent. You have 1 hour to make any edits.<a href="https://x.com/Example/status/123456?s=20">View</a></div><article><div data-testid="quoteTweet"><a href="https://x.com/Other/status/999"><time datetime="2020-01-01">quoted</time></a><div data-testid="tweetText">quoted text</div><div data-testid="tweetPhoto"><img src="'+image+'" width="10" height="10"></div></div><div data-testid="User-Name"><a href="https://x.com/Example">Example</a></div><a href="https://x.com/Example/status/123456"><time datetime="'+new Date().toISOString()+'">now</time></a><div data-testid="tweetText">完整正文<br>第二段</div><div data-testid="tweetPhoto"><img src="'+image+'" width="10" height="10"></div></article>';
@@ -343,6 +356,16 @@ function browserChecks(test, image) {
   }.toString()})(${options});</script>`;
 }
 const server=http.createServer(async(req,res)=>{
+  if(req.url.startsWith('/__qa/schedule-state?')&&current==='midnight-schedule'){
+    const state=new URL(req.url,'http://127.0.0.1').searchParams.get('state');
+    if(state==='missing')fs.rmSync(schedulerFixture,{force:true});
+    else if(['ACTIVE','PAUSED'].includes(state)){
+      fs.mkdirSync(path.dirname(schedulerFixture),{recursive:true});
+      const value={id:'midnight-fixture',kind:'heartbeat',name:'隔离零点采集',target_thread_id:'fixture-thread',status:state,rrule:'FREQ=DAILY;BYHOUR=0;BYMINUTE=0;BYSECOND=0'};
+      fs.writeFileSync(schedulerFixture,Object.entries(value).map(([k,v])=>`${k} = ${JSON.stringify(v)}`).join('\n'));
+    }else{res.writeHead(400);res.end();return;}
+    res.end('fixture only');return;
+  }
   if(req.url==='/__qa/x-rendered-text.mjs'&&['comments','x-publication-proof'].includes(current)){res.writeHead(200,{'content-type':'text/javascript'});res.end(fs.readFileSync(path.resolve('src/x-rendered-text.mjs')));return;}
   if(req.url.startsWith('/__qa/emoji/')&&current==='x-publication-proof'){res.writeHead(200,{'content-type':'image/png'});res.end(fs.readFileSync(fixtureImage));return;}
   if(req.url==='/__qa/publication-dom'&&current==='x-publication-proof'){res.writeHead(200,{'content-type':'text/javascript'});res.end(fs.readFileSync(path.resolve('src/x-publication-proof.mjs')));return;}
@@ -428,7 +451,12 @@ try {
       insert.run('legacy-wechat-fixture',JSON.stringify({id:'legacy-wechat-fixture',platform:'wechat',title:'旧草稿回执（假数据）',state:'unknown',kind:'execute',evidence:{submitted:null,savedAsDraft:false}}));
       insert.run('project-x-fixture',JSON.stringify({id:'project-x-fixture',platform:'x',title:'已发布回执（假数据）',state:'published',source:{project:'AI 精选项目',column:'每日 AI 精选',category:'AI 工具',runId:'fixture-run'},publishedAt:'2026-11-21T01:00:05Z',url:'https://x.com/PeanutPair/status/456',publication:{postId:'456'}}));
     }
-    const target=test==='home'?'/':test==='traffic'?'/p#/traffic':test==='comments'?'/p#/comments':test==='unauth'||test.endsWith('system')||test==='x-accounts'||test==='x-login-notice'||test==='x-native-login'||test==='x-shared-accounts'?'/p#/system':'/p#/prepare';
+    if(test==='midnight-schedule'){
+      fs.mkdirSync(path.join(folder,'data'),{recursive:true});
+      fs.writeFileSync(path.join(folder,'data/l1-schedule.json'),JSON.stringify({status:'ACTIVE',automationId:'midnight-fixture',automationName:'隔离零点采集',targetThreadId:'fixture-thread',timezone:'Asia/Shanghai',time:'00:00'}));
+      fs.rmSync(schedulerFixture,{force:true});
+    }
+    const target=test==='home'||test==='midnight-schedule'?'/':test==='traffic'?'/p#/traffic':test==='comments'?'/p#/comments':test==='unauth'||test.endsWith('system')||test==='x-accounts'||test==='x-login-notice'||test==='x-native-login'||test==='x-shared-accounts'?'/p#/system':'/p#/prepare';
     const shot=path.join(output,test+'.png');
     const child=spawn(binary,['--headless=new','--incognito','--no-first-run','--no-default-browser-check','--disable-extensions','--disable-background-networking',
       `--window-size=${width},1800`,'--user-data-dir='+path.join(folder,'profile-'+test),'--screenshot='+shot,'--dump-dom','--timeout=18000',

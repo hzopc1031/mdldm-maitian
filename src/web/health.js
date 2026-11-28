@@ -22,7 +22,12 @@ function platformLoginHTML(s={}) {
 }
 // L1 overview 不代表实时登录体检；空检查结果也不能视为全部成功。
 function healthLights(h = {}) {
-  if (!h || h.mode === 'l1') return `<span class="light">${h?.schedule?.enabled ? '零点自动采集' : '手动采集模式'}</span>`;
+  if (!h || h.mode === 'l1') {
+    const schedule=h?.schedule;
+    // Root page has esc(), inner pages have escape(); window.escape is URL encoding.
+    const html=value=>String(value).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+    return `<span class="light ${schedule?.enabled?'ok':'warn'}" title="${html(schedule?.reason||'尚未核实零点定时任务')}">${schedule?.enabled?'零点定时已启用':html(schedule?.reason||'手动采集模式')}</span>`;
+  }
   const values = Object.values(h.login || {});
   const known = values.length > 0, ok = known && values.every(v => v === 'ok');
   const checked = !!h.doctorDay && [new Date().toLocaleDateString('zh-CN'), new Date().toLocaleDateString('sv-SE')].includes(h.doctorDay);
