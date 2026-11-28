@@ -1,6 +1,8 @@
 ## 2026-11-28 小红书站内研究与高赞评论
 
-Codex 在 `codex/xhs-preview-readback` 复用 9333 增加站内搜索和详情接口，以及自有笔记的评论样本。独立浏览器工作进程已实测 15 条「最多点赞」结果和封面，沿原作品 ID 打开详情读到正文、话题、收藏数和 10 条排序评论。18787 接口联调记录见同级证据 `evidence/xhs-research-20261128/`。
+Codex 在 `codex/xhs-preview-readback` 复用 9333 增加站内搜索和详情接口，以及自有笔记的评论样本。18787 从 PID 71167 切至 72727，备份与 26 张表核对见同级证据 `evidence/xhs-research-20261128/deploy.log`。
+
+18787 正式接口实测「最多点赞」搜索返回 15 条及封面，详情读到正文、6 个话题、收藏数和 10 条排序评论。创作数据读取 Seawake 的 50 条笔记及原笔记的 1 条评论。原稿仍为 `editor_verified`，3 条旧稿仍为 `withdrawn`。使用方式见 [Gemini Neon 接手手册](xhs-gemini-handoff.md)，完整验收见同级证据 `evidence/xhs-research-20261128/live-http.log`。
 
 ## 2026-11-28 小红书定时预览回读
 
