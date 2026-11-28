@@ -5,6 +5,7 @@ import { promisify } from 'node:util';
 import { visibleXIdentity } from './l1-x-dom.mjs';
 import {home} from './l1-config.mjs';
 import {matchesSharedXRoute} from './x-shared-routes.mjs';
+import {confirmXPublication,xSubmissionSignal,xPublishedCards} from './x-publication-proof.mjs';
 
 const port = 9336;
 const compose = 'https://x.com/compose/post';
@@ -183,7 +184,7 @@ function existingXEditor(url) {
 }
 
 // 只管理本次新建的目标。保留新编辑页及所有旧标签，断开调试连接。
-export async function fillXEditor({ account, profile, port:browserPort=9336, job, folder }, connect = connectDedicatedBrowser, { saveDraft = false, publish = false, waitHuman=humanDelay } = {}) {
+export async function fillXEditor({ account, profile, port:browserPort=9336, job, folder }, connect = connectDedicatedBrowser, { saveDraft = false, publish = false, waitHuman=humanDelay,publicationWait=ms=>delay(ms),publicationNow=()=>Date.now(),publicationRounds=40 } = {}) {
   if (!/^[A-Za-z0-9_]{1,15}$/.test(account) || !isDedicatedXProfile(profile,browserPort) || browserPort!==9336&&connect===connectDedicatedBrowser || job.submit !== false ||
       !job.content.trim() || job.content.length > 25000 || job.images.length > 4) {
     throw new Error('X 文图草稿配置或素材未通过校验');
@@ -274,7 +275,11 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
     record();
     if (publish) {
       await waitHuman();
-      evidence.stage = 'publish';
+      const beforeIds=(await evaluate(xPublishedCards)).map(c=>c.id);
+      evidence.stage = 'submitting';
+      evidence.submissionIntentAt=new Date().toISOString();
+      evidence.mayHaveSent=true;
+      evidence.submitted=null;
       record();
       const clicked = await evaluate(() => {
         const visible = el => el.getClientRects().length > 0;
@@ -283,25 +288,34 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
         button.click();
         return true;
       });
-      if (!clicked) throw new Error('没有找到 X 发布按钮，结果未确认；请本人核对页面');
-      let url = '', ok = false;
-      for (let i = 0; i < 120; i++) {
-        await delay(500);
-        const state = await evaluate(() => ({
-          url: location.href,
-          body: (document.body.innerText || '').slice(-1200),
-          editor: Boolean(document.querySelector('[data-testid="tweetTextarea_0"]')),
-        }));
-        url = state.url;
-        evidence.publishToast = state.body;
-        if (/\/status\/\d+/.test(url)) { ok = true; break; }
-        if (/your post was sent|post was sent|已发送|已发布|view post|查看帖子/i.test(state.body)) { ok = true; break; }
-        if (!state.editor && i > 4) { ok = true; break; }
-      }
-      evidence.publishUrl = url;
-      record();
-      if (!ok) throw new Error('未读到 X 发布成功确认，结果未确认；请到主页核对，勿重发');
-      return { submitted: true, url, editorFilled: true, imageCount: after.imageCount, screenshot: evidence.after };
+      if (!clicked) {Object.assign(evidence,{mayHaveSent:false,submitted:false});record();throw new Error('没有找到 X 发布按钮，结果未确认；请本人核对页面');}
+      evidence.stage='verifying';record();
+      try{
+        const proof=await confirmXPublication({
+          wait:publicationWait,now:publicationNow,rounds:publicationRounds,
+          expected:{account,text,imageCount:after.imageCount,submissionIntentAt:evidence.submissionIntentAt,beforeIds},
+          sourceSignal:()=>evaluate(xSubmissionSignal),
+          onEvidence:feedback=>{Object.assign(evidence,feedback);record();},
+          async openReader(){
+            const {targetId:readerTarget}=await send('Target.createTarget',{url:'about:blank',background:true});
+            if(!readerTarget||oldTabs.some(t=>t.targetId===readerTarget)||readerTarget===targetId)throw Error('没有取得独立核验标签');
+            try{
+              const {sessionId:readerSession}=await send('Target.attachToTarget',{targetId:readerTarget,flatten:true});
+              if(!readerSession)throw Error('没有取得独立核验会话');
+              const readerCommand=(method,params={})=>send(method,params,readerSession);
+              await readerCommand('Page.enable');await readerCommand('Runtime.enable');
+              const read=async fn=>{const r=await readerCommand('Runtime.evaluate',{expression:`(${fn.toString()})()`,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error('公开帖子读取失败');return r.result.value;};
+              return {
+                async goto(url){const r=await readerCommand('Page.navigate',{url});if(r.errorText)throw Error('公开帖子导航失败');await publicationWait(1000);},
+                identity:()=>read(visibleXIdentity),cards:()=>read(xPublishedCards),
+                async screenshot(){const r=await readerCommand('Page.captureScreenshot',{format:'png'});evidence.publicScreenshot=path.join(folder,'x-publication-verified.png');fs.writeFileSync(evidence.publicScreenshot,Buffer.from(r.data,'base64'));},
+                close:()=>send('Target.closeTarget',{targetId:readerTarget})
+              };
+            }catch(e){await send('Target.closeTarget',{targetId:readerTarget}).catch(()=>{});throw e;}
+          }
+        });
+        return {...proof,editorFilled:true,screenshot:evidence.publicScreenshot||evidence.after};
+      }catch(e){e.publicationEvidence={submitted:evidence.submitted,mayHaveSent:evidence.mayHaveSent,submissionIntentAt:evidence.submissionIntentAt,platformFeedback:evidence.platformFeedback,candidateUrls:evidence.candidateUrls,publicVerified:false};throw e;}
     }
     if (saveDraft) {
       evidence.stage = 'save-draft';

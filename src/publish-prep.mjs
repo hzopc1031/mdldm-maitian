@@ -305,6 +305,10 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
       } catch (error) {
         r.state = 'unknown';
         r.error = redactL1(error.message, secrets);
+        if(error.publicationEvidence){
+          r.evidence=JSON.parse(redactL1(JSON.stringify(error.publicationEvidence),secrets));
+          r.note=r.evidence.submitted===true?'已收到平台发送提示；公开文图和链接尚未核实，请勿重发':'已尝试提交，公开结果尚未核实，请勿重发';
+        }
       } finally {
         r.finishedAt = new Date().toISOString();
         Object.assign(operation,{finishedAt:r.finishedAt,state:r.state});

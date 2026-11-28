@@ -156,3 +156,9 @@ request.json 的建稿例子（`column`、`scheduledAt`、`actor` 三项必填�
 汇总采用同样的 loopback、Host、Origin、Fetch Metadata 和转发头校验，仅接受 GET，写请求405。`rows` 是原稿/旧记录行，`pending` 为全部 awaiting_user 项，`failures` 为失败与未知项，`platforms` 为动态平台元数据。状态页可按栏目筛选（`rows[].column`），只在出现两个及以上栏目时显示筛选按钮。所有状态映射唯一维护在 src/prep-status.mjs：prepared/generated→已生成，checked→检查通过，awaiting_user→已填好待你点，draft_saved→已存草稿，failed/check_failed→失败，unknown→未知，published→已发布；submitted/already_exists 仅证明提交/已有稿，显示未知，不能冒充公开发布。editing/idle→未生成，running→处理中，未识别状态→未知。
 
 失败详情保留原 code（兼容 skillCode）、message、hint、stderr 尾部和截图路径；缺字段显示未记录，不制造旧单证据。输出前复用 prep-skill-errors 的脱敏与4KB尾部限制，再经过 redactL1。截图仅展示路径，不自动读取原截图。现有建稿/生成/检查/填写/record/contract接口无删除和改名；契约仍 submit:false、finalPublishPlatforms:[]。
+
+## 2026-11-28 X发布回执补正
+
+单次点击Post后，不以首页/编辑器消失或成功提示代替公开发布证据。优先读取成功toast的真实View链接，无链接时在本账号可见主页查候选，再用独立只读标签核全文、作者、图片数、发布时间及实际详情链接。长帖预览仅供定位，详情完整一致才成功。提交意图/反馈/候选持续保存；收到发送提示但无法核对公开帖子仍unknown，显示“已收到平台发送提示，公开结果未核实”，不得重发。用户已删除原帖的报告仅留历史，不制造当前公开回执。
+
+原午摊8ed6794f-8133-48d5-bf60-fde7a7eb365c已由本人删除，原unknown和一次提交历史保持。本轮没有实发；7项回归和真实隔离DOM通过，正式3292→20352、备份及25表保持见../../evidence/x-publication-receipt-20261128/执行记录.md。

@@ -8,7 +8,7 @@ import http from 'node:http';
 import {once,EventEmitter} from 'node:events';
 import {registerHooks} from 'node:module';
 import {spawn} from 'node:child_process';
-const supportedTests = ['unauth','invalid','home','traffic','system','prepare','prepare-flow','enabled-system','columns','columns-resize','x-accounts','x-publish-accounts','x-login-notice','x-native-login','x-shared-accounts','comments'];
+const supportedTests = ['unauth','invalid','home','traffic','system','prepare','prepare-flow','enabled-system','columns','columns-resize','x-accounts','x-publish-accounts','x-login-notice','x-native-login','x-shared-accounts','x-publication-proof','comments'];
 const tests = process.argv.length > 2 ? process.argv.slice(2) : supportedTests;
 if (tests.some(test => !supportedTests.includes(test))) throw new Error('Unknown browser acceptance scenario');
 const output=path.resolve(process.env.MAITIAN_QA_OUT || '_local-headless-accept');
@@ -92,6 +92,17 @@ function browserChecks(test, image) {
       const expected=test==='home'||test==='x-accounts'&&sessionStorage.getItem('qa-account-home')?'/':test==='traffic'?'/p#/traffic':test==='comments'?'/p#/comments':test.endsWith('system')||test==='x-accounts'||test==='x-login-notice'||test==='x-native-login'||test==='x-shared-accounts'?'/p#/system':'/p#/prepare';
       check(location.pathname+location.hash===expected,'POST preserved route');
       if(!sessionStorage.getItem('qa-reloaded')){sessionStorage.setItem('qa-reloaded','1');location.reload();return;}
+      if(test==='x-publication-proof'){
+        const mod=await import('/__qa/publication-dom'),fixture=document.createElement('section');
+        fixture.innerHTML='<div data-testid="toast" role="status">Your post was sent. You have 1 hour to make any edits.<a href="https://x.com/Example/status/123456?s=20">View</a></div><article><div data-testid="quoteTweet"><a href="https://x.com/Other/status/999"><time datetime="2020-01-01">quoted</time></a><div data-testid="tweetText">quoted text</div><div data-testid="tweetPhoto"><img src="'+image+'" width="10" height="10"></div></div><div data-testid="User-Name"><a href="https://x.com/Example">Example</a></div><a href="https://x.com/Example/status/123456"><time datetime="'+new Date().toISOString()+'">now</time></a><div data-testid="tweetText">完整正文<br>第二段</div><div data-testid="tweetPhoto"><img src="'+image+'" width="10" height="10"></div></article>';
+        document.body.append(fixture);const intent=new Date().toISOString(),expected={account:'Example',text:'完整正文\n第二段',imageCount:1,submissionIntentAt:intent,beforeIds:[]};
+        const signal=mod.xSubmissionSignal();check(signal.success&&signal.links.length===1,'visible toast owns real View permalink');check(mod.xStatusUrl(signal.links[0],'Example').url==='https://x.com/Example/status/123456','query-free canonical observed link');
+        const cards=mod.xPublishedCards();check(cards.length===1&&cards[0].id==='123456'&&cards[0].imageCount===1,'quoted link/photo/text excluded');check(mod.publicationMatches(cards,expected).length===1,'exact public text author timestamp and photo match');
+        fixture.querySelector('[data-testid="toast"]').remove();const outside=document.createElement('p');outside.textContent='Your post was sent';fixture.append(outside);check(!mod.xSubmissionSignal().success,'body text alone is not a success toast');
+        const article=fixture.querySelector('article');article.insertAdjacentHTML('beforeend','<span>Replying to @someone</span>');check(mod.publicationMatches(mod.xPublishedCards(),expected).length===0,'reply cannot match a new original post');article.lastChild.remove();
+        article.querySelector('[data-testid="User-Name"] a').href='https://x.com/Other';check(mod.publicationMatches(mod.xPublishedCards(),expected).length===0,'wrong author rejected');
+        fixture.remove();await finish(true,'真实Chrome DOM：成功toast/View链接、全文/作者/时间/图片、引用排除、回复/错号拒绝；本机隔离夹具，无平台动作');return;
+      }
       if(test==='x-shared-accounts'){
         const card=()=>[...document.querySelectorAll('[data-x-account]')].find(c=>c.dataset.xAccount!=='default');
         if(!sessionStorage.getItem('qa-shared-done')){
@@ -326,6 +337,7 @@ function browserChecks(test, image) {
   }.toString()})(${options});</script>`;
 }
 const server=http.createServer(async(req,res)=>{
+  if(req.url==='/__qa/publication-dom'&&current==='x-publication-proof'){res.writeHead(200,{'content-type':'text/javascript'});res.end(fs.readFileSync(path.resolve('src/x-publication-proof.mjs')));return;}
   if(req.url==='/__qa/native-close'&&current==='x-native-login'){nativeFixture.open=false;res.end('ok');return;}
   if(req.url==='/__qa/comment-dom'&&current==='comments'){res.writeHead(200,{'content-type':'text/javascript'});res.end(fs.readFileSync(path.resolve('src/x-comment-dom.mjs')));return;}
   if(req.url==='/__qa/report') {
