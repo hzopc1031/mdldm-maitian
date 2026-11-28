@@ -22,9 +22,11 @@ function readHome() {
   };
   const segment = [...document.querySelectorAll('.time-filter-segment .d-segment-item.active')].filter(visible);
   const days = segment.length === 1 && segment[0].innerText.trim() === '近7日' ? 7 : null;
-  const period = [...new Set(document.body.innerText.split('\n').map(line => line.trim()).filter(s => /^统计周期\s+\d\d-\d\d\s+至\s+\d\d-\d\d$/.test(s)))];
+  const lines = document.body.innerText.split('\n').map(line => line.trim());
+  const period = [...new Set(lines.filter(s => /^统计周期\s+\d\d-\d\d\s+至\s+\d\d-\d\d$/.test(s)))];
+  const profileLoaded = lines.some(line => /^小红书账号\s*[:：]\s*[^\s-][^\n]*$/.test(line));
   return { followers: only(between, 1, '粉丝数'), likesAndFavorites: only(between, 1, '获赞与收藏'),
-    days, period: days && period.length === 1 ? period[0].replace(/^统计周期\s+/, '') : null,
+    profileLoaded, days, period: days && period.length === 1 ? period[0].replace(/^统计周期\s+/, '') : null,
     netFollowers: days ? only(periodRows, 0, '净涨粉') : null,
     profileVisitors: days ? only(periodRows, 0, '主页访客') : null };
 }
@@ -212,10 +214,17 @@ export async function collectCreatorAnalytics({ shim, cdp }, account, options) {
   try {
     const accountMetrics = await withTab(shim, creatorOrigin + homePage, async tab => {
       await waitForCreator(cdp, tab, account, homePage);
-      for (let i = 0; i < 16; i++) {
+      let last = null;
+      let stable = 0;
+      for (let i = 0; i < 20; i++) {
         const raw = await cdp.evaluate(tab, expression(readHome));
         const metrics = parseAccount(raw ?? {});
-        if (metrics.followers !== null && metrics.likesAndFavorites !== null && metrics.period) return metrics;
+        const ready = raw?.profileLoaded && metrics.followers !== null && metrics.likesAndFavorites !== null &&
+          metrics.netFollowers7d !== null && metrics.profileVisitors7d !== null && metrics.period;
+        const next = ready ? JSON.stringify(metrics) : null;
+        stable = next && next === last ? stable + 1 : 0;
+        last = next;
+        if (stable >= 2) return metrics;
         await wait(450);
       }
       throw Error('账号首页未读到粉丝、获赞收藏及近 7 日周期');
