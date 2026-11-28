@@ -2,6 +2,7 @@ import {xPublishControls,bindXPublishControls} from './x-publish-controls.js';
 const time=at=>at&&Number.isFinite(Date.parse(at))?new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'short',timeStyle:'short'}).format(new Date(at)):'时间未记录';
 const short=id=>String(id).slice(0,8);
 const tag=(esc,item)=>`<span class="status-tag" data-state="${esc(item.state)}" data-record-id="${esc(item.recordId??'')}">${esc(item.name)}${item.platform==='x'&&item.account?' @'+esc(item.account):''} · ${esc(item.label)}</span>`;
+const publishingHint=data=>data.xhsSchedulePage?'X 可按稿件直接发布。小红书通过专用入口安排定时和核对回执，公众号仅存草稿。':'公众号仅存草稿；X 和小红书可按稿件设置直接发布，发布后核对公开链接。';
 const reference=(esc,item)=>`<span class="note">${esc(short(item.rowId))}${item.recordId?' / '+esc(short(item.recordId)):''}</span>`;
 let activeColumn='全部',lastData=null;
 // The page shell also invokes initialization on resize. Bind each DOM root once;
@@ -21,7 +22,7 @@ export function prepareSections(esc,data) {
   <section class="panel status-section" aria-labelledby="status-failures-heading"><h2 class="h2" id="status-failures-heading">失败详情</h2><p class="note">未知结果请先核对原平台，避免重复执行。旧记录缺少的报错字段不补造。</p>${data.failures.map(item=>`<details class="status-failure" data-failure-record="${esc(item.recordId??'')}"><summary>${esc(item.title)} · ${esc(item.name)} · ${esc(item.label)} ${reference(esc,item)}</summary><dl>${Object.entries(item.detail).map(([key,value])=>`<dt>${esc(key)}</dt><dd><pre>${esc(value||'未记录')}</pre></dd>`).join('')}</dl></details>`).join('')||'<p class="note">暂无失败或未知记录。</p>'}</section>`;
 }
 export function preparePage(esc,data) {
- return `<main class="publish-page status-page"><header class="publish-heading"><div><h1 class="h1">发布状态</h1><p class="lead">内容由 AI 提交，这里查看进度和待办。</p></div><div class="btns"><button class="btn" type="button" data-column-manage aria-expanded="false" aria-controls="column-manager">管理栏目</button><button class="btn" type="button" data-copy-prompt>复制 AI 接入指令</button></div></header><section id="column-manager" class="panel status-section column-manager" hidden>${columnManager(esc,data.columns)}</section><p id="status-message" class="note" role="status" aria-live="polite">公众号仅存草稿；X 和小红书可按稿件设置直接发布，发布后核对公开链接。</p><div id="status-sections">${prepareSections(esc,data)}</div></main>`;
+ return `<main class="publish-page status-page"><header class="publish-heading"><div><h1 class="h1">发布状态</h1><p class="lead">内容由 AI 提交，这里查看进度和待办。</p></div><div class="btns">${data.xhsSchedulePage?'<a class="btn" href="/xhs-publishing">小红书定时与回执</a>':''}<button class="btn" type="button" data-column-manage aria-expanded="false" aria-controls="column-manager">管理栏目</button><button class="btn" type="button" data-copy-prompt>复制 AI 接入指令</button></div></header><section id="column-manager" class="panel status-section column-manager" hidden>${columnManager(esc,data.columns)}</section><p id="status-message" class="note" role="status" aria-live="polite">${publishingHint(data)}</p><div id="status-sections">${prepareSections(esc,data)}</div></main>`;
 }
 export function initPreparePage({esc,api,toast}) {
  const root=document.querySelector('.status-page');if(!root||initializedPages.has(root))return;
@@ -78,7 +79,7 @@ export function initPreparePage({esc,api,toast}) {
    try{const data=await api('/api/prep/status');if(!root.isConnected)return;
      // 不打断已展开的诊断、键盘焦点或正在置前的按钮。
      if(!root.querySelector('details[open],button:disabled')&&!root.contains(document.activeElement)&&root.querySelector('#column-manager')?.hidden!==false){lastData=data;root.querySelector('#status-sections').innerHTML=prepareSections(esc,data);const panel=root.querySelector('#column-manager');if(panel)panel.innerHTML=columnManager(esc,data.columns);}
-     root.querySelector('#status-message').textContent='公众号仅存草稿；X 和小红书可按稿件设置直接发布，发布后核对公开链接。状态更新于 '+time(new Date().toISOString());
+     root.querySelector('#status-message').textContent=publishingHint(data)+'状态更新于 '+time(new Date().toISOString());
    }catch{if(root.isConnected)root.querySelector('#status-message').textContent='暂未取得新状态，保留上次记录。';}finally{refreshing=false;}
  },5000);
 }

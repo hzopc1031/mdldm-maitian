@@ -11,6 +11,7 @@ import { home } from './l1-config.mjs';
 import { authPage, cleanTarget, isLoopback, localRequestAllowed } from './web-auth.mjs';
 import { createPrepService, BROWSER_BLOCK } from './publish-prep.mjs';
 import {createPostService} from './publish-posts.mjs';
+import {createXhsPublishing, xhsPublishingPage} from './xhs-publishing.mjs';
 import {createCommentService} from './comment-service.mjs';
 import {executeXComment,verifyXComment} from './x-comment-executor.mjs';
 import {createCommentsHttp} from './comments-http.mjs';
@@ -44,7 +45,10 @@ function collectionSchedule() {
 }
 const prep = createPrepService({ db, config, home, root: ROOT, secrets: [W.key, W.widgetToken],canUseXAccount });
 const posts=createPostService({db,home,config,prep,canUseXAccount});
-const comments=createCommentService({db,home,config,secrets:[W.key,W.widgetToken],canUseAccount:canUseXAccount,isExternalBusy:()=>actions.some(a=>!a.done)||prep.busy()||posts.busy(),execute:(r,ctx)=>executeXComment(r,ctx,{config,db}),verify:(r,ctx)=>verifyXComment(r,ctx,{config,db})});
+const xhsPublishing=createXhsPublishing({db,home,root:ROOT,settings:config.publishPrep?.xhs?.localWorkflow});
+const prepBusy=()=>prep.busy()||xhsPublishing.busy();
+
+const comments=createCommentService({db,home,config,secrets:[W.key,W.widgetToken],canUseAccount:canUseXAccount,isExternalBusy:()=>actions.some(a=>!a.done)||prepBusy()||posts.busy(),execute:(r,ctx)=>executeXComment(r,ctx,{config,db}),verify:(r,ctx)=>verifyXComment(r,ctx,{config,db})});
 const commentsHttp=createCommentsHttp({service:comments,accounts:xPublishAccounts,home,send,secrets:[W.key,W.widgetToken]});
 const videoJobs=videoPrefillJobs(db,{redact:value=>redactL1(value,[W.key,W.widgetToken])});
 const videoPublications=videoPrefillPublications(db,videoJobs);
@@ -54,7 +58,7 @@ const saveMeta=db.prepare('INSERT OR REPLACE INTO meta (key,value) VALUES (?,?)'
 const ageSamplingEnabled=()=>getMeta('l1:age:enabled')==='true';
 
 function launchDueAgeSampling(){
-  if(!ageSamplingEnabled()||actions.some(record=>!record.done)||prep.busy()||comments.busy())return;
+  if(!ageSamplingEnabled()||actions.some(record=>!record.done)||prepBusy()||comments.busy())return;
   const status=l1Status(), accounts={};
   for(const platform of agePlatforms){
     const current=status[platform];
@@ -344,6 +348,27 @@ export async function handle(req, res) {
       return send(res,200,{ok:true,job:videoPublications.annotate(videoJobs.record(input))});
     } catch(error) {return send(res,400,{error:redactL1(error.message,[W.key,W.widgetToken])});}
   }
+  if (['/api/xhs/publishing','/xhs-publishing'].includes(u.pathname)) {
+    if (!localRequestAllowed(req)) return send(res,403,{error:'仅允许同源本机直连'});
+    try {
+      if (req.method==='GET') {
+        const info=xhsPublishing.read(u.searchParams.get('id'));
+        if (u.pathname==='/xhs-publishing') return send(res,200,xhsPublishingPage(info),'text/html; charset=utf-8');
+        return send(res,200,info);
+      }
+      if (req.method!=='POST'||u.pathname!=='/api/xhs/publishing') return send(res,405,{error:'不支持该操作'});
+      if (!req.headers['content-type']?.startsWith('application/json')) return send(res,415,{error:'请求须为 JSON'});
+      if (actions.some(a=>!a.done)||prepBusy()||comments.busy()||posts.busy()) return send(res,409,{error:'另一个麦田操作正在运行'});
+      let body='';
+      for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>prepRequestLimit)return send(res,413,{error:'交稿请求过大'});}
+      const input=JSON.parse(body);
+      if (actions.some(a=>!a.done)||prepBusy()||comments.busy()||posts.busy()) return send(res,409,{error:'另一个麦田操作正在运行'});
+      const record=await xhsPublishing.start(input);
+      return send(res,record.running?202:200,{ok:true,record});
+    } catch (error) {
+      return send(res,error.status??400,{error:redactL1(error.message,[W.key,W.widgetToken])});
+    }
+  }
   if(u.pathname==='/api/comments'||u.pathname.startsWith('/api/comments/'))return commentsHttp(req,res,u);
   if (u.pathname === '/api/l1/status' && req.method === 'GET') {
     try{return send(res,200,{platforms:l1Status(u.searchParams.get('accountId')||'default'),xAccounts:listXAccounts(db,config).map(a=>({...a,status:l1Status(a.id).x})),actions:actions.slice(-8).reverse(),comments:{running:comments.busy(),queued:comments.list({limit:1}).counts.queued}});}catch(error){return send(res,400,{error:error.message});}
@@ -352,7 +377,7 @@ export async function handle(req, res) {
     if(!isLoopback(req.socket.remoteAddress)||req.headers.origin!==`http://${req.headers.host}`||!req.headers['content-type']?.startsWith('application/json'))return send(res,403,{error:'只接受工作台本机页面操作'});
     let raw='';for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>4096)return send(res,413,{error:'请求过大'});}
     try {
-      if(actions.some(a=>!a.done)||prep.busy()||comments.busy())return send(res,409,{error:'已有操作在运行，请稍候'});
+      if(actions.some(a=>!a.done)||prepBusy()||comments.busy())return send(res,409,{error:'已有操作在运行，请稍候'});
       const input=JSON.parse(raw);
       if(req.method==='DELETE')return send(res,200,{ok:true,id:deleteUnboundXAccount(db,input)});
       return send(res,200,{ok:true,account:createXAccount(db,input)});
@@ -362,11 +387,11 @@ export async function handle(req, res) {
     if(!isLoopback(req.socket.remoteAddress)||!localRequestAllowed(req))return send(res,403,{code:'LOCAL_ONLY',error:'仅允许同源本机直连调用'});
     if(req.method!=='GET')return send(res,405,{error:'状态汇总仅供读取'},undefined,{allow:'GET'});
     const xId=u.searchParams.get('xAccount');try{if(xId)xAccountConfig(config,xId,db);}catch(error){return send(res,400,{error:error.message});}
-    return send(res,200,{...readPrepStatus(db,{config,xAccountId:xId,selected:selectedPlatforms(db),capabilities:prep.publicCapabilities(),secrets:[W.key,W.widgetToken]}),xPublishAccounts:xPublishAccounts()});
+    return send(res,200,{...readPrepStatus(db,{config,xAccountId:xId,selected:selectedPlatforms(db),capabilities:prep.publicCapabilities(),secrets:[W.key,W.widgetToken]}),...(xhsPublishing.active?{xhsSchedulePage:'/xhs-publishing'}:{}),xPublishAccounts:xPublishAccounts()});
   }
   if (u.pathname === '/api/prep/rules-module' && req.method==='GET') return send(res,200,fs.readFileSync(path.join(DIR,'platform-rules.mjs')),'text/javascript; charset=utf-8');
-  if (u.pathname === '/api/prep' && req.method === 'GET') return send(res, 200, { capabilities: prep.publicCapabilities(), rules:platformRules(config), records: ageReview.forRecords(prep.list()) });
-  if (u.pathname === '/api/prep/contract' && req.method === 'GET') return send(res,200,{version:4,columnOnly:true,columns:readPrepColumns(db),columnSelection:'caller_selects_defined',columnManagement:true,xMultiAccount:true,xAccounts:listXAccounts(db,config).map(({id,label,handle})=>({id,label,handle})),defaultXAccount:'default',xAccountSelection:'accountId',comments:{contract:'/api/comments/contract',page:'/p#/comments'},requiredXFill:['accountId'],xPublishAccounts:xPublishAccounts(),agentAttribution:'caller_reported',operationActors:true,finalPublishPlatforms:['x','xhs'],submit:true,manuscriptVersion:2,requiredCreate:['column','scheduledAt','actor'],requiredFill:['mode'],scheduledPublish:'recorded_only',noteLimit:500,fillModes:['draft','publish'],publishPlatforms:['x','xhs']});
+  if (u.pathname === '/api/prep' && req.method === 'GET') return send(res, 200, { ...(xhsPublishing.active?{xhsPublishing:'/api/xhs/publishing'}:{}), capabilities: prep.publicCapabilities(), rules:platformRules(config), records: ageReview.forRecords(prep.list()) });
+  if (u.pathname === '/api/prep/contract' && req.method === 'GET') return send(res,200,{version:4,...(xhsPublishing.active?{xhsScheduling:'/api/xhs/publishing'}:{}),columnOnly:true,columns:readPrepColumns(db),columnSelection:'caller_selects_defined',columnManagement:true,xMultiAccount:true,xAccounts:listXAccounts(db,config).map(({id,label,handle})=>({id,label,handle})),defaultXAccount:'default',xAccountSelection:'accountId',comments:{contract:'/api/comments/contract',page:'/p#/comments'},requiredXFill:['accountId'],xPublishAccounts:xPublishAccounts(),agentAttribution:'caller_reported',operationActors:true,finalPublishPlatforms:['x','xhs'],submit:true,manuscriptVersion:2,requiredCreate:['column','scheduledAt','actor'],requiredFill:['mode'],scheduledPublish:'recorded_only',noteLimit:500,fillModes:['draft','publish'],publishPlatforms:['x','xhs']});
   if(u.pathname==='/api/prep/columns') {
     if(!isLoopback(req.socket.remoteAddress)||!localRequestAllowed(req))return send(res,403,{code:'LOCAL_ONLY',error:'栏目管理仅允许同源本机调用'});
     if(req.method==='GET')return send(res,200,{ok:true,columns:readPrepColumns(db)});
@@ -374,7 +399,7 @@ export async function handle(req, res) {
     try{
       let body='';for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>16384)return send(res,413,{error:'请求过大'});}
       const a=JSON.parse(body);if(!a||Object.keys(a).some(k=>!['type','id','input','revision','actor'].includes(k)))throw Object.assign(Error('栏目管理字段不对'),{code:'INVALID_INPUT'});
-      if(actions.some(a=>!a.done)||prep.busy()||comments.busy()||posts.busy())return send(res,409,{code:'BUSY',error:'当前有操作运行，请稍后再管理栏目'});
+      if(actions.some(a=>!a.done)||prepBusy()||comments.busy()||posts.busy())return send(res,409,{code:'BUSY',error:'当前有操作运行，请稍后再管理栏目'});
       return send(res,200,managePrepColumn(db,a));
     }catch(e){return send(res,e.code==='CONFLICT'?409:e.code==='NOT_FOUND'?404:400,{code:e.code??'INVALID_INPUT',error:redactL1(e.message,[W.key,W.widgetToken])});}
   }
@@ -402,7 +427,7 @@ export async function handle(req, res) {
         let body='';for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>prepRequestLimit)return send(res,413,{code:'TOO_LARGE',error:'请求过大'});}
         const a=JSON.parse(body);if(!a||Object.keys(a).some(k=>!['type','id','platform','platforms','input','actor','column','scheduledAt','note','mode','assignments','accountId'].includes(k)))throw Object.assign(Error('操作字段不对；不接受 submit 或发布授权'),{code:'INVALID_INPUT'});
         if(['publish','submit'].includes(a.type))return send(res,403,{code:'PUBLISH_DISABLED',error:'Liu要求最后一步由本人操作；接口只填写，不发布'});
-        if(actions.some(a=>!a.done)||prep.busy()||comments.busy()||posts.busy())return send(res,409,{code:'BUSY',error:'另一个操作正在运行，请先查状态'});
+        if(actions.some(a=>!a.done)||prepBusy()||comments.busy()||posts.busy())return send(res,409,{code:'BUSY',error:'另一个操作正在运行，请先查状态'});
         if(a.accountId!==undefined&&!['create','fill','select-x-account'].includes(a.type))throw Object.assign(Error('X账户只能在建稿、选择账号或执行时指定'),{code:'INVALID_INPUT'});
         if(a.type==='columns')return send(res,200,reclassifyColumns(db,a.assignments,a.actor));
         if(a.type==='create')return send(res,200,{ok:true,post:posts.create(a.input,a.actor,{column:a.column,scheduledAt:a.scheduledAt,note:a.note,accountId:a.accountId})});
@@ -452,7 +477,7 @@ export async function handle(req, res) {
       const a = JSON.parse(body);
       if(['publish','submit'].includes(a?.type))return send(res,403,{code:'PUBLISH_DISABLED',error:'Liu 2026-11-23 11:33 要求：此入口只填写，最后发布由本人操作'});
       if (!a || Object.keys(a).some(k => !['type', 'input', 'id','actor','approval'].includes(k)) || (a.actor!==undefined&&!['check','execute','publish'].includes(a.type)) || a.approval!==undefined&&a.type!=='publish') throw new Error('操作字段不对');
-      if (actions.some(a => !a.done) || prep.busy()||comments.busy()) return send(res, 409, { error: '另一个操作还在运行' });
+      if (actions.some(a => !a.done) || prepBusy()||comments.busy()) return send(res, 409, { error: '另一个操作还在运行' });
       if (['window','window-check'].includes(a.type)) return send(res,200,{ok:true,window:await prep.window(a.id,a.type==='window')});
       if (a.type==='release-window') return send(res,200,{ok:true,record:prep.releaseWindow(a.id)});
       const record = a.type === 'create' ? prep.create(a.input) : ['check', 'execute'].includes(a.type) ? prep.start(a.id, a.type,a.actor) : null;
@@ -475,7 +500,7 @@ export async function handle(req, res) {
     if(req.headers.origin!==`http://${req.headers.host}`)return send(res,403,{error:'只允许同源平台设置请求'});
     let body='';for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>4096)return send(res,413,{error:'请求过大'});}
     try {
-      if(actions.some(a=>!a.done)||prep.busy()||comments.busy())return send(res,409,{error:'请等当前任务完成后再修改平台'});
+      if(actions.some(a=>!a.done)||prepBusy()||comments.busy())return send(res,409,{error:'请等当前任务完成后再修改平台'});
       const a=JSON.parse(body),p=platformById(a.platform);if(!p||Object.keys(a).some(k=>!['platform','selected','account'].includes(k)))throw new Error('平台设置参数不正确');
       if(a.account!==undefined){
         if(typeof a.account!=='string'||!a.account.trim()||a.account.length>100||/[\r\n]/.test(a.account)||/cookie:|bearer\s|https?:\/\/|[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/i.test(a.account))throw new Error('仅填写平台公开账号名，不填写密码、邮箱、Cookie或网址');
@@ -491,7 +516,7 @@ export async function handle(req, res) {
     if(req.headers.origin!==`http://${req.headers.host}`)return send(res,403,{error:'只允许同源作品登记请求'});
     let body='';for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>16384)return send(res,413,{error:'内容过长'});}
     try {
-      if(actions.some(a=>!a.done)||prep.busy()||comments.busy())return send(res,409,{error:'请等当前任务完成后再登记作品'});
+      if(actions.some(a=>!a.done)||prepBusy()||comments.busy())return send(res,409,{error:'请等当前任务完成后再登记作品'});
       const a=JSON.parse(body),p=platformById(a.platform);if(!p?.native||Object.keys(a).some(k=>!['platform','title','publishedAt','url'].includes(k)))throw new Error('请选择原生平台');
       const account=l1Account(config,p.id);if(typeof a.title!=='string'||!a.title.trim()||a.title.length>8000)throw new Error('请填写作品标题或正文第一段');
       if(typeof a.publishedAt!=='string'||!/T.*(?:Z|[+-]\d{2}:\d{2})$/.test(a.publishedAt)||!Number.isFinite(Date.parse(a.publishedAt))||Date.parse(a.publishedAt)>Date.now())throw new Error('请填写已发布作品的真实发布时间');
@@ -534,7 +559,7 @@ export async function handle(req, res) {
         catch {return send(res,400,{error:'原 X 账户尚未配置，请点击「新增 X 账户」后登录。'});}
       }
       if (['doctor', 'sync'].includes(a.type) && config.l1?.[a.platform]?.browserExecution === false) return send(res, 409, { error: BROWSER_BLOCK });
-      if (actions.some(x => !x.done) || prep.busy()||comments.busy()) return send(res, 409, { error: '上一个 L1 操作还在跑，等它结束' });
+      if (actions.some(x => !x.done) || prepBusy()||comments.busy()) return send(res, 409, { error: '上一个 L1 操作还在跑，等它结束' });
       const previousIdentity = l1Status(xId)[a.platform].identity;
       if (previousIdentity) db.prepare('INSERT OR REPLACE INTO meta (key,value) VALUES (?,?)').run(`l1:web:identity:${key}`, JSON.stringify(previousIdentity));
       const rec = launchL1(a, { root: ROOT, secrets: [W.key, W.widgetToken],

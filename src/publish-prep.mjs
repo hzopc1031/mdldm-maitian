@@ -36,7 +36,7 @@ export function prepCapabilities(config = {}, env = process.env) {
     const draft = platform === 'wechat' ? { supported: true, label: '保存公众号草稿（不发表）' }
       : platform === 'xhs' ? { supported: installed, label: '保存小红书草稿箱（填完关闭页面自动保存，不发布）' }
       : { supported: enabled, label: enabled ? '保存 X 草稿箱（不发布）' : 'X 专用编辑器未启用；启用后才可填写或存草稿' };
-    return [platform, { script, installed, browserEnabled: enabled, inspectEnabled, publishEnabled: platform==='xhs' ? true : platform==='x' ? enabled : false, draft,
+    return [platform, { script, installed, browserEnabled: enabled, inspectEnabled, publishEnabled: platform==='xhs' || platform==='x' ? enabled : false, draft,
       mode: platform === 'x' ? '正文和最多4张图可下载为文图包；编辑器填写须显式启用专用 Chrome，仅填写不发布' : platform === 'xhs' ? '本地 xhs-publish，固定 --account ai；只填写留窗，由本人点击发布' : '本地 wechat-publish，只保存草稿并核对成功提示',
       reason: platform === 'x' ? enabled ? '已启用专用 Chrome 填写；执行时重新核验账号、空白编辑页和完整文图，填好后由本人处理。' : 'X 编辑器填写未启用；需在本地配置启用并指定专用 Chrome，仍可下载文图包。' : !installed ? '本地 DSH skill 未安装；不回退旧 hub' : !keepWindow ? '本地 skill 不支持保留窗口，未适配' : enabled ? '使用本地技能专用窗口；执行时核验可见账号。登录、素材检查和本次保存回执决定结果。' : BROWSER_BLOCK }];
   }));
