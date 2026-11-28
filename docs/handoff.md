@@ -1,6 +1,8 @@
 ## 2026-11-28 小红书释放未提交预览
 
-Codex 在独立工作树 `codex/xhs-discard-preview` 增加麦田本地 `discard` 动作，范围是取消未提交预览的档期占用。工作台当前 21:30 原稿为 `editor_verified`，同档 `-v2` 为 `checked`。两版的选择和平台提交由用户另行确认。回归使用隔离账本和模拟浏览器。
+Codex 在独立工作树 `codex/xhs-discard-preview` 增加本地 `discard`。仅预览且无提交凭证的旧版变为 `preview_discarded`，释放档期并保留原稿及审计记录。四组自测及隔离 HTTP 通过，替换稿在同一分钟成功预览，旧版直接提交被拒绝。真实发布链路沿用原授权和回执校验。
+
+18787 从 PID 73367 切至 76231，部署前后 26 张表摘要一致。23:24 正式接口只读确认 21:30 原稿为 `editor_verified`、同档 `-v2` 为 `checked`，原编辑页仍在，无提交回执。版本选择和提交待用户授权。备份与回归见同级证据目录 `evidence/xhs-discard-preview-20261128/`，调用方式已写入 [本地手册](xhs-gemini-handoff.md) 并同步 [Drive 交接手册](https://docs.google.com/document/d/1WRz8wnqzJj5MkX4Djr7hMuiki3XgHfrucm8WsxuTszU/edit)。
 
 ## 2026-11-28 小红书站内研究与高赞评论
 
