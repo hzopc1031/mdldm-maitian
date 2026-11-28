@@ -6,6 +6,7 @@ import { visibleXIdentity } from './l1-x-dom.mjs';
 import {home} from './l1-config.mjs';
 import {matchesSharedXRoute} from './x-shared-routes.mjs';
 import {confirmXPublication,xSubmissionSignal,xPublishedCards} from './x-publication-proof.mjs';
+import {renderedXText,xPageExpression} from './x-rendered-text.mjs';
 
 const port = 9336;
 const compose = 'https://x.com/compose/post';
@@ -157,7 +158,7 @@ function editorView(editorSelector, fileSelector, action, expectedText, expected
     return el.getAttribute('aria-busy') === 'true' || !textCounter;
   });
   const errors = [...composer.querySelectorAll('[role="alert"]')].some(visible);
-  const actual = editor.innerText.replace(/\r\n?/g, '\n');
+  const actual = renderedXText(editor).replace(/\r\n?/g, '\n');
   const empty = !actual.trim() && !removers.length && !images.length && !inputs[0].files.length && !busy && !errors;
   if (action === 'focus') {
     if (!empty) return false;
@@ -215,7 +216,7 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
     const command = (method, params) => send(method, params, sessionId);
     const evaluate = async (fn, args = [], byValue = true) => {
       const result = await command('Runtime.evaluate', {
-        expression: `(${fn.toString()})(...${JSON.stringify(args)})`, returnByValue: byValue,
+        expression: xPageExpression(fn,args), returnByValue: byValue,
       });
       if (result.exceptionDetails) throw new Error('X 编辑器可见控件检查失败');
       return byValue ? result.result.value : result.result.objectId;
@@ -304,7 +305,7 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
               if(!readerSession)throw Error('没有取得独立核验会话');
               const readerCommand=(method,params={})=>send(method,params,readerSession);
               await readerCommand('Page.enable');await readerCommand('Runtime.enable');
-              const read=async fn=>{const r=await readerCommand('Runtime.evaluate',{expression:`(${fn.toString()})()`,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error('公开帖子读取失败');return r.result.value;};
+              const read=async fn=>{const r=await readerCommand('Runtime.evaluate',{expression:xPageExpression(fn),returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error('公开帖子读取失败');return r.result.value;};
               return {
                 async goto(url){const r=await readerCommand('Page.navigate',{url});if(r.errorText)throw Error('公开帖子导航失败');await publicationWait(1000);},
                 identity:()=>read(visibleXIdentity),cards:()=>read(xPublishedCards),

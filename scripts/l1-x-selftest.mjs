@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import {xPageExpression} from '../src/x-rendered-text.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const folder = fs.mkdtempSync(path.join(root, '_l1-selftest-x-'));
 fs.writeFileSync(path.join(folder,'l1-accounts.local.json'),JSON.stringify({x:'PeanutPair',xhs:'TwoPeanuts'}));
@@ -60,7 +61,7 @@ function documentFor(articles, handle = '@PeanutPair', fans = '2,503\nFollowers'
     el('a', { href: '/PeanutPair/verified_followers' }, fans), ...articles]);
 }
 const context = { URL, location: { href: 'https://x.com/PeanutPair' }, getComputedStyle: () => ({ display: 'block', visibility: 'visible' }), innerHeight: 800, window: { scrollBy() {} } };
-const read = (fn, doc, ...args) => vm.runInNewContext(`(${fn.toString()})(...args)`, { ...context, document: doc, args });
+const read = (fn, doc, ...args) => vm.runInNewContext(xPageExpression(fn,args), { ...context, document: doc, args });
 globalThis.fetch = () => { throw new Error('离线自测禁止网络'); };
 let store;
 try {

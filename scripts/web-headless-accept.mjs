@@ -96,12 +96,18 @@ function browserChecks(test, image) {
         const mod=await import('/__qa/publication-dom'),fixture=document.createElement('section');
         fixture.innerHTML='<div data-testid="toast" role="status">Your post was sent. You have 1 hour to make any edits.<a href="https://x.com/Example/status/123456?s=20">View</a></div><article><div data-testid="quoteTweet"><a href="https://x.com/Other/status/999"><time datetime="2020-01-01">quoted</time></a><div data-testid="tweetText">quoted text</div><div data-testid="tweetPhoto"><img src="'+image+'" width="10" height="10"></div></div><div data-testid="User-Name"><a href="https://x.com/Example">Example</a></div><a href="https://x.com/Example/status/123456"><time datetime="'+new Date().toISOString()+'">now</time></a><div data-testid="tweetText">完整正文<br>第二段</div><div data-testid="tweetPhoto"><img src="'+image+'" width="10" height="10"></div></article>';
         document.body.append(fixture);const intent=new Date().toISOString(),expected={account:'Example',text:'完整正文\n第二段',imageCount:1,submissionIntentAt:intent,beforeIds:[]};
+        const main=document.createElement('main');main.setAttribute('data-testid','primaryColumn');main.append(fixture.querySelector('article'));fixture.append(main);
+        const body=[...main.querySelectorAll('[data-testid="tweetText"]')].at(-1);body.style.whiteSpace='pre-wrap';body.innerHTML='<span>完整正文</span><img src="/__qa/emoji/hand.png" alt="🤝" width="14" height="14"><span>\n\n第二段</span><img src="/__qa/emoji/skin.png" alt="🤝🏽" width="14" height="14"><img src="/__qa/emoji/zwj.png" alt="👩‍💻" width="14" height="14"><img src="/__qa/emoji/flag.png" alt="🇨🇳" width="14" height="14">';
+        expected.text='完整正文🤝\n\n第二段🤝🏽👩‍💻🇨🇳';check(body.innerText!==expected.text,'reproduces actual X innerText emoji loss');
         const signal=mod.xSubmissionSignal();check(signal.success&&signal.links.length===1,'visible toast owns real View permalink');check(mod.xStatusUrl(signal.links[0],'Example').url==='https://x.com/Example/status/123456','query-free canonical observed link');
         const cards=mod.xPublishedCards();check(cards.length===1&&cards[0].id==='123456'&&cards[0].imageCount===1,'quoted link/photo/text excluded');check(mod.publicationMatches(cards,expected).length===1,'exact public text author timestamp and photo match');
+        const comments=await import('/__qa/comment-dom');check(comments.commentPageView().cards[0].content===expected.text,'comments and publication share exact emoji text');
+        fixture.insertAdjacentHTML('beforeend','<div data-testid="SideNav_AccountSwitcher_Button">@Example</div><div role="dialog"><article><a href="https://x.com/Example/status/123456"><time>target</time></a></article><div data-testid="tweetTextarea_0" contenteditable="true" style="white-space:pre-wrap">周末好<img src="/__qa/emoji/hand.png" alt="🤝" width="14" height="14"></div><button data-testid="tweetButton">Reply</button></div>');
+        check(comments.commentComposer('123456','Example','Example','周末好🤝','read').ready,'comment editor reads emoji without changing content');check(!comments.commentComposer('123456','Example','Example','周末好','read').ready,'missing emoji is still a mismatch');fixture.querySelector('[role="dialog"]').remove();
         fixture.querySelector('[data-testid="toast"]').remove();const outside=document.createElement('p');outside.textContent='Your post was sent';fixture.append(outside);check(!mod.xSubmissionSignal().success,'body text alone is not a success toast');
         const article=fixture.querySelector('article');article.insertAdjacentHTML('beforeend','<span>Replying to @someone</span>');check(mod.publicationMatches(mod.xPublishedCards(),expected).length===0,'reply cannot match a new original post');article.lastChild.remove();
         article.querySelector('[data-testid="User-Name"] a').href='https://x.com/Other';check(mod.publicationMatches(mod.xPublishedCards(),expected).length===0,'wrong author rejected');
-        fixture.remove();await finish(true,'真实Chrome DOM：成功toast/View链接、全文/作者/时间/图片、引用排除、回复/错号拒绝；本机隔离夹具，无平台动作');return;
+        fixture.remove();await finish(true,'真实Chrome DOM：复现IMG表情丢失；发帖/评论/编辑器保留emoji/肤色/ZWJ/国旗与换行；引用、回复、错号仍拒绝；隔离无平台动作');return;
       }
       if(test==='x-shared-accounts'){
         const card=()=>[...document.querySelectorAll('[data-x-account]')].find(c=>c.dataset.xAccount!=='default');
@@ -337,9 +343,11 @@ function browserChecks(test, image) {
   }.toString()})(${options});</script>`;
 }
 const server=http.createServer(async(req,res)=>{
+  if(req.url==='/__qa/x-rendered-text.mjs'&&['comments','x-publication-proof'].includes(current)){res.writeHead(200,{'content-type':'text/javascript'});res.end(fs.readFileSync(path.resolve('src/x-rendered-text.mjs')));return;}
+  if(req.url.startsWith('/__qa/emoji/')&&current==='x-publication-proof'){res.writeHead(200,{'content-type':'image/png'});res.end(fs.readFileSync(fixtureImage));return;}
   if(req.url==='/__qa/publication-dom'&&current==='x-publication-proof'){res.writeHead(200,{'content-type':'text/javascript'});res.end(fs.readFileSync(path.resolve('src/x-publication-proof.mjs')));return;}
   if(req.url==='/__qa/native-close'&&current==='x-native-login'){nativeFixture.open=false;res.end('ok');return;}
-  if(req.url==='/__qa/comment-dom'&&current==='comments'){res.writeHead(200,{'content-type':'text/javascript'});res.end(fs.readFileSync(path.resolve('src/x-comment-dom.mjs')));return;}
+  if(req.url==='/__qa/comment-dom'&&['comments','x-publication-proof'].includes(current)){res.writeHead(200,{'content-type':'text/javascript'});res.end(fs.readFileSync(path.resolve('src/x-comment-dom.mjs')));return;}
   if(req.url==='/__qa/report') {
     let body='';for await(const d of req)body+=d;
     try {const value=JSON.parse(body); report={ok:value.ok===true,detail:String(value.detail).slice(0,300),viewport:value.viewport};}catch{report={ok:false,detail:'invalid QA report'};}

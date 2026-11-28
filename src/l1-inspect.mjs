@@ -47,12 +47,18 @@ export function writePreparationLink(db,id,result) {
     const row=db.prepare('SELECT record FROM publish_preparations WHERE id=?').get(id);
     if(!row)throw new Error('准备记录不存在');
     const record=JSON.parse(row.record);
+    const priorState=record.state;
     if(record.platform!==result.platform||record.state==='running')throw new Error('准备记录平台或运行状态已变化');
     if(record.platform==='x'&&record.account&&record.account.toLowerCase()!==result.account.toLowerCase())throw Error('核验回执与稿件绑定X账户不一致');
     if(record.episodeId)writeTask(db,record.episodeId,result.platform,result);
     const submittedHere=record.submission?.submitted===true&&record.operations?.some(op=>op.kind==='publish'&&op.state==='submitted');
+    const submittedXHere=record.platform==='x'&&record.kind==='publish'&&record.evidence?.submitted===true&&record.operations?.some(op=>op.kind==='publish');
     Object.assign(record,{url:result.url,state:'published',linkCheckedAt:result.checkedAt,
-      note:submittedHere?'本系统已提交小红书，随后从可见已发布列表核对了公开链接。':'外部发布后，从可见已发布列表核对了公开链接；本系统未执行发布。'});
+      note:submittedXHere?'本系统已提交X，随后只读核验公开帖子并补记回执；未重复发送。':submittedHere?'本系统已提交小红书，随后从可见已发布列表核对了公开链接。':'外部发布后，从可见已发布列表核对了公开链接；本系统未执行发布。'});
+    if(submittedXHere&&result.publicVerified===true){
+      record.evidence={...record.evidence,publicVerified:true,url:result.url,verifiedAt:result.checkedAt,...(result.screenshot?{screenshot:result.screenshot}:{})};
+      record.readOnlyVerifications=[...(record.readOnlyVerifications||[]),{at:result.checkedAt,url:result.url,priorError:record.error||null,priorState}];delete record.error;
+    }
     db.prepare('UPDATE publish_preparations SET record=? WHERE id=?').run(JSON.stringify(record),id);
     db.prepare('INSERT INTO logs (ts,episode_id,platform,action,result) VALUES (?,?,?,?,?)').run(result.checkedAt,record.episodeId||null,result.platform,'links','准备稿的可见公开链接已核对回写');
     db.exec('COMMIT');

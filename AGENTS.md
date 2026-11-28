@@ -67,3 +67,5 @@
 
 - 2026-11-28 Liu要求每次修复验证通过后自动提交Git并回报提交号，持续本地交接先落盘再交付；不覆盖其他AI改动，不把本地提交说成远端已推送。
 - 2026-11-28 X发布回执：Post成功toast或跳/home不等于已核验公开帖；保存提交意图/反馈/候选，独立自有只读标签严格核作者/全文/图片数/时间和真实status链接。unknown不得重发；原午摊用户已发后删除，记录保持unknown/一次提交。详证项目根evidence/x-publication-receipt-20261128/执行记录.md。
+
+- 2026-11-28 X正文emoji：真实页面用IMG alt呈现，innerText会漏；发表/评论/采集共用x-rendered-text.mjs，序列化必须用xPageExpression携带词法依赖。不删emoji/放宽比对；优先用本次已发对象原ID只读验证再报修好，不能只靠纯文本假DOM通过。新午摊published、原评论sent各一次提交保持，上一条已删不动。详见项目根evidence/x-publication-dom-20261128/执行记录.md。

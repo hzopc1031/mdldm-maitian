@@ -147,7 +147,7 @@ try {
       if (attached && selector.includes('attachments')) return [{ ...visible, complete:true, naturalWidth:1 }];
       return [];
     } };
-    const editorNode = { ...visible, isContentEditable:true, parentElement:composer, closest:() => composer,
+    const editorNode = { ...visible, isContentEditable:true, parentElement:composer, closest:() => composer,querySelectorAll:()=>[],
       get innerText() { return typed ? '完整正文\n第二段' : ''; },
       focus() { document.activeElement = editorNode; },
     };

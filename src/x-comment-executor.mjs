@@ -9,6 +9,7 @@ import {l1Account} from './l1-account.mjs';
 import {visibleXIdentity} from './l1-x-dom.mjs';
 import {isDedicatedXProfile} from './x-draft-editor.mjs';
 import {commentPageView,openCommentTarget,commentComposer} from './x-comment-dom.mjs';
+import {xPageExpression} from './x-rendered-text.mjs';
 
 const mismatch=message=>{throw Error(message);};
 const sameProfile=(a,b)=>typeof a==='string'&&typeof b==='string'&&path.resolve(a).toLowerCase()===path.resolve(b).toLowerCase();
@@ -31,7 +32,7 @@ export async function withSharedCommentPage(task,{profile,port},fn,driver){
   const again=await driver.verifyBrowserProfile(port,profile);
   if(owner.pids[0]!==again.pids?.[0]||!sameProfile(again.profile,profile))throw Error('连接后浏览器归属变化');
   phase='operation';
-  return await fn({goto:url=>page.goto(url),evaluate:(fn,...args)=>page.eval(`(${fn.toString()})(...${JSON.stringify(args)})`),type:content=>page.typeText(content),screenshot:file=>page.screenshot(file),
+  return await fn({goto:url=>page.goto(url),evaluate:(fn,...args)=>page.eval(xPageExpression(fn,args)),type:content=>page.typeText(content),screenshot:file=>page.screenshot(file),
    withReadOnlyPage:read=>withSharedCommentPage(task,{profile,port},p=>read({goto:p.goto,evaluate:p.evaluate,screenshot:p.screenshot}),driver)});
  }catch(error){
   if(phase==='operation')throw error;
@@ -67,7 +68,7 @@ export async function withCommentPage(task,{config,db},fn){
    await send('Page.enable');await send('Runtime.enable');
    try{return await callback({
     async goto(url){const r=await send('Page.navigate',{url});if(r.errorText)throw Error('X页面导航失败');await delay(1500);},
-    async evaluate(fn,...args){const r=await send('Runtime.evaluate',{expression:`(${fn.toString()})(...${JSON.stringify(args)})`,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error('X页面控件读取失败');return r.result.value;},
+    async evaluate(fn,...args){const r=await send('Runtime.evaluate',{expression:xPageExpression(fn,args),returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error('X页面控件读取失败');return r.result.value;},
     type:content=>send('Input.insertText',{text:content}),
     async screenshot(file){const r=await send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(file,Buffer.from(r.data,'base64'));},
     withReadOnlyPage:read=>run(p=>read({goto:p.goto,evaluate:p.evaluate,screenshot:p.screenshot}))

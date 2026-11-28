@@ -1,4 +1,5 @@
 import {inDayWindow} from './l1-collection-window.mjs';
+import {renderedXText} from './x-rendered-text.mjs';
 // 序列化到 Runtime.evaluate 的函数只读取已渲染 DOM；不读取 storage/框架状态或调用 X 接口。
 export function visibleXIdentity() {
   const visible = el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden'; };
@@ -53,7 +54,7 @@ export function visibleXPosts() {
     // 回复提示是正文外的渲染文本；正文中提到 “Replying to” 不算回复。
     const reply = [...article.querySelectorAll('[data-testid="replyingTo"], div, span')].some(el => visible(el) && owned(el) && !el.closest('[data-testid="tweetText"]') && !el.querySelector('[data-testid="tweetText"]') &&
       (el.getAttribute('data-testid') === 'replyingTo' || /^(?:Replying to\s+@|回复\s*@|返信先[:：])/i.test((el.innerText || '').trim())));
-    const text = [...article.querySelectorAll('[data-testid="tweetText"]')].find(el => owned(el))?.innerText || '';
+    const text = renderedXText([...article.querySelectorAll('[data-testid="tweetText"]')].find(el => owned(el)));
     const quote = [...article.querySelectorAll('[data-testid="quoteTweet"],div[role="link"]')].some(el => visible(el) &&
       [...el.querySelectorAll('a[href]')].some(a => visible(a) && /^\/[A-Za-z0-9_]+\/status\/\d+$/.test(new URL(a.href, location.href).pathname)));
     result.push({ id: match?.[2] || null, author, permalinkAuthor: match?.[1] || null,

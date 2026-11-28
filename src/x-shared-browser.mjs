@@ -3,6 +3,7 @@ import fs from 'node:fs';import path from 'node:path';import {pathToFileURL} fro
 import {sharedXRoute,sameXProfile,xSkillRoot} from './x-shared-routes.mjs';
 import {visibleXIdentity} from './l1-x-dom.mjs';
 import {reportL1Progress} from './l1-progress.mjs';
+import {xPageExpression} from './x-rendered-text.mjs';
 export async function sharedXDriver(){return import(pathToFileURL(path.join(xSkillRoot(),'scripts/lib/cdp.mjs')).href);}
 export async function withSharedXBrowser(routeInput,fn,{driver,connect,wait=ms=>new Promise(r=>setTimeout(r,ms))}={}){
  const route=sharedXRoute(routeInput.key);
@@ -24,7 +25,7 @@ export async function withSharedXBrowser(routeInput,fn,{driver,connect,wait=ms=>
   await send('Page.enable');await send('Runtime.enable');
   const page={
    async goto(url){const u=new URL(url);if(u.origin!=='https://x.com'||u.username||u.password||u.search||u.hash||!(/^\/home\/?$/.test(u.pathname)||new RegExp(`^/${route.handle}(?:/status/\\d+)?/?$`,'i').test(u.pathname)))throw Error('共享X只读导航范围不符');const r=await send('Page.navigate',{url});if(r.errorText)throw Error('X页面导航失败');await wait(1500);},
-   async evaluate(f,...args){const r=await send('Runtime.evaluate',{expression:`(${f.toString()})(...${JSON.stringify(args)})`,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error('X可见页面读取失败');return r.result?.value;},
+   async evaluate(f,...args){const r=await send('Runtime.evaluate',{expression:xPageExpression(f,args),returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error('X可见页面读取失败');return r.result?.value;},
    async screenshot(file){if(!path.isAbsolute(file))throw Error('截图需本机绝对路径');const r=await send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(file,Buffer.from(r.data,'base64'));return file;}
   };
   // All consumers verify /home before reading data or opening an editor.

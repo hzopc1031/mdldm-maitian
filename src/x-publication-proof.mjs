@@ -1,4 +1,5 @@
 // Rendered public proof only. This module has no submit, typing or platform API.
+import {renderedXText} from './x-rendered-text.mjs';
 export function xStatusUrl(value,account){
  try{const u=new URL(value,'https://x.com');if(u.origin!=='https://x.com'||u.username||u.password)return null;
   const m=u.pathname.match(/^\/([A-Za-z0-9_]{1,15}|i)\/(?:status)\/(\d+)\/?$/);
@@ -22,7 +23,7 @@ export function xPublishedCards(){
   if(u.origin!=='https://x.com'||!m)continue;
   const header=[...article.querySelectorAll('[data-testid="User-Name"]')].find(e=>visible(e)&&own(e));
   const author=header?[...header.querySelectorAll('a[href]')].filter(visible).map(e=>new URL(e.href,location.href).pathname.match(/^\/([A-Za-z0-9_]{1,15})$/)?.[1]).find(Boolean):null;
-  const body=[...article.querySelectorAll('[data-testid="tweetText"]')].find(own)?.innerText||'';
+  const body=renderedXText([...article.querySelectorAll('[data-testid="tweetText"]')].find(own));
   const photos=[...article.querySelectorAll('[data-testid="tweetPhoto"]')].filter(e=>visible(e)&&own(e));
   const context=[...article.querySelectorAll('[data-testid="socialContext"],[data-testid="replyingTo"]')].filter(e=>visible(e)&&own(e)).map(e=>e.innerText).join(' ');
   const reply=[...article.querySelectorAll('[data-testid="replyingTo"],div,span')].some(e=>visible(e)&&own(e)&&!e.closest('[data-testid="tweetText"]')&&!e.querySelector('[data-testid="tweetText"]')&&/^(?:Replying to\s+@|回复\s*@|返信先[:：])/i.test((e.innerText||'').trim()));

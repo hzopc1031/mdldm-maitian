@@ -9,6 +9,7 @@ import { home } from './l1-config.mjs';
 import { l1Account } from './l1-account.mjs';
 import { reportL1Progress } from './l1-progress.mjs';
 import {PLATFORM_IDS,platformById} from './platform-registry.mjs';
+import {xPageExpression} from './x-rendered-text.mjs';
 export const pause = (min = 1800, max = 3200) => new Promise(resolve => setTimeout(resolve, min + Math.random() * (max - min)));
 export function browserProxyArgs(config, platform, env=process.env) {
   const value=config.l1?.[platform]?.proxy ?? (platform==='x' ? env.HTTPS_PROXY || env.HTTP_PROXY : null);
@@ -180,7 +181,7 @@ export async function withL1Browser(config, fn, platform = 'xhs') {
         await pause(5000, 7000);
       },
       async evaluate(fn, ...args) {
-        const result = await send('Runtime.evaluate', { expression: `(${fn.toString()})(...${JSON.stringify(args)})`, returnByValue: true, awaitPromise: true }, session);
+        const result = await send('Runtime.evaluate', { expression: xPageExpression(fn,args), returnByValue: true, awaitPromise: true }, session);
         if (result.exceptionDetails) throw new Error('页面 DOM 读取失败');
         return result.result.value;
       },
