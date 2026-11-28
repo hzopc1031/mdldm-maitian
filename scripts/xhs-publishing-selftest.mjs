@@ -6,6 +6,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { deflateSync, crc32 } from 'node:zlib';
 import { setTimeout as wait } from 'node:timers/promises';
 import { createXhsPublishing, xhsPublishingPage } from '../src/xhs-publishing.mjs';
+import { completeManager, creatorOrigin } from '../src/xhs-creator-dom.mjs';
+import { parseAccount, joinCreatorNotes, rankComments } from '../src/xhs-analytics.mjs';
+import { createXhsAnalyticsCache, linkAnalyticsNotes } from '../src/xhs-analytics-cache.mjs';
 
 const directory = process.env.MAITIAN_XHS_SOURCE ?? path.join(os.homedir(), 'Documents/ChatGPT/手机监控/maitian-xhs-local');
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'maitian-xhs-selftest-'));
@@ -14,7 +17,7 @@ const id = 'fixture-xhs';
 const noteId = '0123456789abcdef01234567';
 const actor = { sessionId: 'fixture-session' };
 const tomorrow = new Date(Date.now() + 2 * 86400_000).toISOString().slice(0, 10);
-const scheduledFor = tomorrow + 'T19:00:00+08:00';
+const scheduledFor = tomorrow + 'T13:14:00+08:00';
 
 function chunk(name, bytes) {
   const result = Buffer.alloc(bytes.length + 12);
@@ -35,6 +38,17 @@ try {
     'fixture-legacy': { account: 'Fixture', id: 'fixture-legacy', title: '既有模拟稿',
       schedule: tomorrow + 'T12:00:00+08:00', status: '已定时' },
   }));
+  const legacyTask = path.join(legacyTasks, 'fixture-legacy');
+  fs.mkdirSync(legacyTask);
+  fs.writeFileSync(path.join(legacyTask, 'program-schedule-submit-attempt.json'), JSON.stringify({
+    platformConfirmed: true, id: 'fixture-legacy', account: 'Fixture',
+    requested: tomorrow + 'T12:00:00+08:00', digest: 'a'.repeat(64), noteId,
+  }));
+  const snapshot = { origin: creatorOrigin, path: '/new/note-manager', account: 'Fixture', total: 1, rows: [{ id: noteId }] };
+  assert.equal(completeManager(snapshot, 'Fixture'), true);
+  assert.equal(completeManager({ ...snapshot, total: 2 }, 'Fixture'), false);
+  assert.equal(completeManager({ ...snapshot, total: 2, rows: [{ id: noteId }, { id: noteId }] }, 'Fixture'), false);
+  assert.equal(completeManager(snapshot, 'Other'), false);
   const image = path.join(home, 'fixture.png');
   const header = Buffer.alloc(13);
   header.writeUInt32BE(720, 0);
@@ -46,10 +60,14 @@ try {
 
   const calls = [];
   let unconfirmed = false;
+  let absent = false;
   const service = createXhsPublishing({ db, home, root: home, settings: { enabled: true, directory,
     publisherDirectory, legacyTasks, chromeProfile: path.join(home, 'chrome-profile-xhs'), account: 'Fixture' },
   browserRun: async (action, record, root) => {
     calls.push(action);
+    if (action === 'withdraw') return absent
+      ? { state: 'withdrawn', evidence: 'creator-manager-full-absence-twice', noteId, verifiedAt: new Date().toISOString() }
+      : { error: '原笔记仍在创作中心' };
     if (action === 'preview') return { state: 'editor_verified' };
     if (action === 'submit') {
       fs.writeFileSync(path.join(root, 'program-schedule-submit-attempt.json'), '{}');
@@ -83,23 +101,73 @@ try {
   await service.start({ action: 'submit', id, digest, actor, authorizationRef: 'fixture-approval' });
   await waitDone();
   assert.equal(get(id).state, 'submitted_unconfirmed');
+  await assert.rejects(service.start({ action:'withdraw', id, digest, actor, authorizationRef:'owner deletion' }), /缺少匹配的账号/);
+  assert.equal(get(id).state, 'submitted_unconfirmed');
   await assert.rejects(service.start({ action: 'submit', id, digest, actor, authorizationRef: 'fixture-approval' }), /原稿已有提交记录/);
   await service.start({ action: 'verify', id, digest, actor });
   await waitDone();
   assert.equal(get(id).state, 'published');
   assert.deepEqual(calls, ['preview', 'submit', 'verify']);
   assert.match(xhsPublishingPage(service.read()), /既有模拟稿/);
-  db.prepare('INSERT INTO xhs_publishing (id, record) VALUES (?, ?)').run('legacy:fixture-legacy',
-    JSON.stringify({ source: 'legacy', state: 'withdrawn', evidence: 'creator-manager-delete' }));
+  const withdraw = { action: 'withdraw', id: 'fixture-legacy', actor, authorizationRef: 'fixture owner deleted' };
+  await assert.rejects(service.start({ ...withdraw, authorizationRef: undefined }), /用户授权引用/);
+  await service.start(withdraw);
+  await waitDone();
+  assert.equal(get('fixture-legacy').state, 'scheduled');
+  assert.match(get('fixture-legacy').error, /原笔记仍在创作中心/);
+  absent = true;
+  await service.start(withdraw);
+  await waitDone();
   assert.equal(get('fixture-legacy').state, 'withdrawn');
   assert.equal((await service.start({ action: 'verify', id: 'fixture-legacy', actor })).state, 'withdrawn');
-  assert.deepEqual(calls, ['preview', 'submit', 'verify']);
+  assert.equal((await service.start(withdraw)).state, 'withdrawn');
+  assert.deepEqual(calls, ['preview', 'submit', 'verify', 'withdraw', 'withdraw']);
   const released = get('duplicate-slot');
   await service.start({ action: 'preview', id: released.id, digest: released.digest, actor });
   await waitDone();
   assert.equal(get(released.id).state, 'editor_verified');
   assert.match(xhsPublishingPage(service.read()), /已撤回/);
-  console.log('XHS WORKBENCH PASS: frozen media, legacy slot, withdrawal, authorization, no re-submit and same-ID reconciliation. Browser mocked.');
+  const metrics = parseAccount({ followers: '1,234', likesAndFavorites: '1.2万', days: 7,
+    period: '11-21 至 11-27', netFollowers: '−2', profileVisitors: '0' });
+  assert.deepEqual(metrics, { followers: 1234, likesAndFavorites: 12000, netFollowers7d: -2, profileVisitors7d: 0,
+    period: { days: 7, label: '11-21 至 11-27', timezone: 'Asia/Shanghai' } });
+  assert.equal(parseAccount({}).netFollowers7d, null);
+  const platformTime = '2026-11-27 19:15';
+  const managerRows = [{ id: noteId, title: '模拟笔记', time: platformTime, status: '已发布', flags: [], stats: ['14','0','2','3','1'] }];
+  const analysis = [{ title: '模拟笔记', time: platformTime, labels: [], values: { '曝光': '112', '观看': '14',
+    '封面点击率': '7.10%', '涨粉': '-', '人均观看时长': '1分10秒' } }];
+  const notes = joinCreatorNotes(managerRows, analysis);
+  assert.deepEqual([notes[0].impressions, notes[0].coverCtr, notes[0].followersGained, notes[0].avgViewSeconds], [112, 7.1, null, 70]);
+  assert.equal(joinCreatorNotes(managerRows, [...analysis, ...analysis])[0].impressions, null);
+  assert.equal(linkAnalyticsNotes(notes, [{ id, noteId }])[0].linkedBy, 'noteId');
+  assert.equal(linkAnalyticsNotes(notes, [{ id, title: '模拟笔记', scheduledFor: '2026-11-27T19:15:00+08:00' }])[0].linkedBy, 'title-and-minute');
+  assert.equal(linkAnalyticsNotes(notes, [{ id, title: '模拟笔记', scheduledFor: '2026-11-26T19:15:00+08:00' }])[0].publishId, null);
+  assert.deepEqual(rankComments([{ text: '第一条', liked: '1' }, { text: '高赞条', liked: '3' }], 'top', 10).items.map(i=>i.text), ['高赞条','第一条']);
+  assert.equal(rankComments([{ text: '时间未知', time: null }], 'latest', 10).order, 'page-order');
+  let failAnalytics = false;
+  const analytics = createXhsAnalyticsCache({
+    workspace: home, account: 'Fixture', canRefresh: () => true, getPublished: () => [{ id, noteId }],
+    collect: async () => {
+      if (failAnalytics) throw Error('Fixture read failed');
+      return { account: 'Fixture', fetchedAt: new Date().toISOString(), accountMetrics: metrics, notes,
+        commentSample: { noteId, status: 'unavailable', items: [] } };
+    },
+  });
+  assert.equal(analytics.read(new URLSearchParams()).fetchedAt, null);
+  const query = new URLSearchParams({ refresh: '1', noteId });
+  assert.equal(analytics.read(query).refreshing, true);
+  await wait(0);
+  const first = analytics.read(new URLSearchParams({ noteId }));
+  assert.equal(first.notes[0].publishId, id);
+  assert.equal(first.comments.status, 'unavailable');
+  failAnalytics = true;
+  analytics.read(query);
+  await wait(0);
+  const retained = analytics.read(new URLSearchParams({ noteId }));
+  assert.equal(retained.fetchedAt, first.fetchedAt);
+  assert.match(retained.error, /Fixture read failed/);
+  assert.throws(() => analytics.read(new URLSearchParams({ noteId: 'bad' })), /公开作品 ID/);
+  console.log('XHS WORKBENCH PASS: frozen media, legacy slot, withdrawal, authorization, no re-submit, analytics cache and same-ID reconciliation. Browser mocked.');
 } finally {
   db.close();
   fs.rmSync(home, { recursive: true, force: true });

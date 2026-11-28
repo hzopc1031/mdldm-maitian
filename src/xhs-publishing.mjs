@@ -2,10 +2,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+import { createXhsAnalyticsCache } from './xhs-analytics-cache.mjs';
 
 const worker = fileURLToPath(new URL('./xhs-publishing-worker.mjs', import.meta.url));
 const route = '/api/xhs/publishing';
 const slots = ['12:00', '19:00', '21:30'];
+const publishingResults = {
+  preview: ['editor_verified'],
+  submit: ['scheduled'],
+  verify: ['scheduled', 'review_rejected', 'creator_published', 'published', 'submitted_unconfirmed'],
+  withdraw: ['withdrawn'],
+};
 const validId = value => typeof value === 'string' && /^[a-z0-9][a-z0-9-]{2,79}$/.test(value);
 const fail = (message, status = 400) => { throw Object.assign(Error(message), { status }); };
 const assert = (condition, message, status) => { if (!condition) fail(message, status); };
@@ -27,8 +34,8 @@ function localWorkflow(settings) {
 }
 
 function scheduledTime(value) {
-  assert(typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T(?:12:00|19:00|21:30):00\+08:00$/.test(value),
-    '请选择北京时间 12:00、19:00 或 21:30，使用 ISO +08:00');
+  assert(typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:00\+08:00$/.test(value),
+    '请使用精确到分钟的北京时间 ISO +08:00');
   const instant = Date.parse(value);
   assert(Number.isFinite(instant) && instant > Date.now() &&
     new Date(instant + 28_800_000).toISOString().slice(0, 19) + '+08:00' === value,
@@ -53,12 +60,13 @@ function receipt(value) {
     .filter(([, item]) => item !== undefined));
 }
 
-export function createXhsPublishing({ db, home, root, settings, browserRun }) {
+export function createXhsPublishing({ db, home, root, settings, browserRun, redactor }) {
   const config = localWorkflow(settings);
   if (!config) return {
     busy: () => false, active: false,
     read: () => ({ enabled: false, timezone: 'Asia/Shanghai', slots }),
     start: () => fail('18787 小红书本机适配尚未启用', 503),
+    analytics: () => fail('18787 小红书本机适配尚未启用', 503),
   };
   const workspace = path.join(home, 'data', 'xhs-publishing');
   fs.mkdirSync(workspace, { recursive: true, mode: 0o700 });
@@ -96,7 +104,7 @@ export function createXhsPublishing({ db, home, root, settings, browserRun }) {
     const { execFile } = await import('node:child_process');
     const { stdout } = await promisify(execFile)(process.execPath,
       [worker, operation, config.directory, taskRoot, digest, record.account, record.scheduledFor, config.chromeProfile],
-      { cwd: root, timeout: 150_000, maxBuffer: 128_000, env: {
+      { cwd: root, timeout: 150_000, maxBuffer: 1_048_576, env: {
         ...process.env, MAITIAN_HUB_DIR: root, MAITIAN_PUBLISHER_DIR: config.publisherDirectory, MAITIAN_CONFIG: chromeConfig,
       } });
     return JSON.parse(stdout);
@@ -111,7 +119,7 @@ export function createXhsPublishing({ db, home, root, settings, browserRun }) {
     }
     const list = [...records().filter(record => record.source !== 'legacy'), ...old];
     return { enabled: true, account: config.account, route, timezone: 'Asia/Shanghai', slots,
-      actions: ['check', 'preview', 'submit', 'verify'], requirements: '新稿使用 1–9 张按序 PNG',
+      actions: ['check', ...Object.keys(publishingResults)], customScheduledTime: true, requirements: '新稿使用 1–9 张按序 PNG',
       records: list.sort((a, b) => (b.scheduledFor ?? '').localeCompare(a.scheduledFor ?? '')) };
   }
 
@@ -167,10 +175,28 @@ export function createXhsPublishing({ db, home, root, settings, browserRun }) {
   }
 
   let running = false;
+  const analytics = createXhsAnalyticsCache({
+    workspace, account: config.account, redactor, canRefresh: () => !running,
+    collect: opts => run('analytics', { account: config.account, scheduledFor: '' }, JSON.stringify(opts), ''),
+    getPublished: () => [...records().filter(r => r.source !== 'legacy'), ...legacy()]
+      .filter(r => r.account === config.account && ['published','creator_published','review_rejected','scheduled'].includes(r.state))
+      .map(r => {
+        if (r.noteId || !r.source) return r;
+        const urlId = r.url?.match(/^https:\/\/www\.xiaohongshu\.com\/explore\/([a-f0-9]{24})$/i)?.[1];
+        if (urlId) return { ...r, noteId: urlId };
+        if (r.source === 'legacy' && validId(r.id)) {
+          try {
+            const attempt = read(path.join(config.legacyTasks, r.id, 'program-schedule-submit-attempt.json'));
+            if (attempt.account === r.account && /^[a-f0-9]{24}$/i.test(attempt.noteId ?? '')) return { ...r, noteId: attempt.noteId };
+          } catch {}
+        }
+        return r;
+      }),
+  });
   async function start(input) {
-    assert(input && validId(input.id) && ['check', 'preview', 'submit', 'verify'].includes(input.action),
+    assert(input && validId(input.id) && ['check', ...Object.keys(publishingResults)].includes(input.action),
       '请提供有效稿件 ID 和动作');
-    assert(!running, '小红书另有操作正在运行', 409);
+    assert(!running && !analytics.busy(), '小红书另有操作正在运行', 409);
     const submittedBy = actor(input.actor);
     if (input.action === 'check') return check(input, submittedBy);
     const id = input.id;
@@ -178,7 +204,7 @@ export function createXhsPublishing({ db, home, root, settings, browserRun }) {
     const record = saved(id) ?? old.find(row => row.id === id);
     assert(record, '找不到小红书原稿', 404);
     const legacyRecord = record.source === 'legacy';
-    assert(!legacyRecord || input.action === 'verify', '旧稿只能核对原有回执', 409);
+    assert(!legacyRecord || ['verify', 'withdraw'].includes(input.action), '旧稿只能核对原有回执', 409);
     const dbId = legacyRecord ? 'legacy:' + id : id;
     const taskRoot = path.join(legacyRecord ? config.legacyTasks : workspace, id);
     const attemptFile = path.join(taskRoot, 'program-schedule-submit-attempt.json');
@@ -194,18 +220,31 @@ export function createXhsPublishing({ db, home, root, settings, browserRun }) {
     if (input.action === 'preview') assert(record.state === 'checked', '只有通过检查的稿件可进入编辑器', 409);
     if (input.action === 'submit') {
       assert(record.state === 'editor_verified', '须先在编辑器核对图文和时间', 409);
+    }
+    if (input.action === 'submit' || input.action === 'withdraw') {
       assert(typeof input.authorizationRef === 'string' && input.authorizationRef.trim() &&
         input.authorizationRef.length <= 240 && !/[\x00-\x1f\x7f]/.test(input.authorizationRef), '请提供本篇、账号和时间的用户授权引用');
+    }
+    if (input.action === 'withdraw') {
+      if (record.state === 'withdrawn') return record;
+      assert(['scheduled', 'submitted_unconfirmed'].includes(record.state) && fs.existsSync(attemptFile), '只能核对已确认定时且有原提交回执的笔记', 409);
     }
     if (input.action === 'verify') {
       if (record.state === 'withdrawn') return record;
       assert(fs.existsSync(attemptFile), '没有可供核对的原始提交文件', 409);
       if (record.state === 'published' && record.url && record.publishedAt) return record;
     }
-    const digest = legacyRecord ? read(attemptFile).digest : record.digest;
+    const attempt = legacyRecord || input.action === 'withdraw' ? read(attemptFile) : null;
+    const digest = legacyRecord ? attempt.digest : record.digest;
+    if (input.action === 'withdraw') {
+      assert(attempt.platformConfirmed === true && attempt.id === id && attempt.account === record.account &&
+        attempt.requested === record.scheduledFor && attempt.digest === digest &&
+        typeof attempt.noteId === 'string' && /^[a-f0-9]{24}$/i.test(attempt.noteId) &&
+        (!record.noteId || record.noteId === attempt.noteId), '原定时回执缺少匹配的账号、时间或作品 ID', 409);
+    }
     assert(typeof digest === 'string' && /^[a-f0-9]{64}$/i.test(digest), '原始提交记录缺少稿件摘要');
     const operation = { action: input.action, actor: submittedBy, startedAt: nowIso(),
-      ...(input.action === 'submit' ? { authorizationRef: input.authorizationRef.trim() } : {}) };
+      ...(['submit', 'withdraw'].includes(input.action) ? { authorizationRef: input.authorizationRef.trim() } : {}) };
     const started = { ...record, id: dbId, running: input.action, error: null, updatedAt: nowIso(),
       operations: [...(record.operations ?? []), operation] };
     save(started);
@@ -215,9 +254,11 @@ export function createXhsPublishing({ db, home, root, settings, browserRun }) {
       try {
         result = await run(input.action, record, taskRoot, digest);
         if (result.error) throw Error(result.error);
-        const expected = input.action === 'preview' ? ['editor_verified'] : input.action === 'submit' ? ['scheduled'] :
-          ['scheduled', 'review_rejected', 'creator_published', 'published', 'submitted_unconfirmed'];
-        assert(expected.includes(result.state), '工作进程回执无法确认');
+        assert(publishingResults[input.action].includes(result.state), '工作进程回执无法确认');
+        if (input.action === 'withdraw') {
+          assert(result.noteId === attempt.noteId && result.evidence === 'creator-manager-full-absence-twice' &&
+            Number.isFinite(Date.parse(result.verifiedAt)), '缺少原作品的完整撤回核对证据');
+        }
       } catch (cause) {
         error = cause.killed ? '小红书回读超时，请核对原任务和窗口' : String(cause.message).slice(0, 450);
       }
@@ -238,7 +279,7 @@ export function createXhsPublishing({ db, home, root, settings, browserRun }) {
     })();
     return { ...started, id };
   }
-  return { active: true, busy: () => running, read: readStatus, start };
+  return { active: true, busy: () => running || analytics.busy(), read: readStatus, start, analytics: analytics.read };
 }
 
 const labels = {

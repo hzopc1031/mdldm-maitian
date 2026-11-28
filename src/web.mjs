@@ -45,7 +45,7 @@ function collectionSchedule() {
 }
 const prep = createPrepService({ db, config, home, root: ROOT, secrets: [W.key, W.widgetToken],canUseXAccount });
 const posts=createPostService({db,home,config,prep,canUseXAccount});
-const xhsPublishing=createXhsPublishing({db,home,root:ROOT,settings:config.publishPrep?.xhs?.localWorkflow});
+const xhsPublishing=createXhsPublishing({db,home,root:ROOT,settings:config.publishPrep?.xhs?.localWorkflow,redactor:value=>redactL1(value,[W.key,W.widgetToken])});
 const prepBusy=()=>prep.busy()||xhsPublishing.busy();
 
 const comments=createCommentService({db,home,config,secrets:[W.key,W.widgetToken],canUseAccount:canUseXAccount,isExternalBusy:()=>actions.some(a=>!a.done)||prepBusy()||posts.busy(),execute:(r,ctx)=>executeXComment(r,ctx,{config,db}),verify:(r,ctx)=>verifyXComment(r,ctx,{config,db})});
@@ -348,6 +348,19 @@ export async function handle(req, res) {
       return send(res,200,{ok:true,job:videoPublications.annotate(videoJobs.record(input))});
     } catch(error) {return send(res,400,{error:redactL1(error.message,[W.key,W.widgetToken])});}
   }
+  if (u.pathname==='/api/xhs/analytics') {
+    if (!localRequestAllowed(req)) return send(res,403,{error:'仅允许同源本机直连'});
+    if (req.method!=='GET') return send(res,405,{error:'此接口只支持 GET'});
+    try {
+      const refresh=u.searchParams.get('refresh')==='1';
+      if (refresh && (actions.some(a=>!a.done)||prep.busy()||comments.busy()||posts.busy()))
+        return send(res,409,{error:'另一个麦田操作正在运行'});
+      const data=xhsPublishing.analytics(u.searchParams);
+      return send(res,refresh&&data.refreshing?202:200,data);
+    } catch (error) {
+      return send(res,error.status??400,{error:redactL1(error.message,[W.key,W.widgetToken])});
+    }
+  }
   if (['/api/xhs/publishing','/xhs-publishing'].includes(u.pathname)) {
     if (!localRequestAllowed(req)) return send(res,403,{error:'仅允许同源本机直连'});
     try {
@@ -391,7 +404,7 @@ export async function handle(req, res) {
   }
   if (u.pathname === '/api/prep/rules-module' && req.method==='GET') return send(res,200,fs.readFileSync(path.join(DIR,'platform-rules.mjs')),'text/javascript; charset=utf-8');
   if (u.pathname === '/api/prep' && req.method === 'GET') return send(res, 200, { ...(xhsPublishing.active?{xhsPublishing:'/api/xhs/publishing'}:{}), capabilities: prep.publicCapabilities(), rules:platformRules(config), records: ageReview.forRecords(prep.list()) });
-  if (u.pathname === '/api/prep/contract' && req.method === 'GET') return send(res,200,{version:4,...(xhsPublishing.active?{xhsScheduling:'/api/xhs/publishing'}:{}),columnOnly:true,columns:readPrepColumns(db),columnSelection:'caller_selects_defined',columnManagement:true,xMultiAccount:true,xAccounts:listXAccounts(db,config).map(({id,label,handle})=>({id,label,handle})),defaultXAccount:'default',xAccountSelection:'accountId',comments:{contract:'/api/comments/contract',page:'/p#/comments'},requiredXFill:['accountId'],xPublishAccounts:xPublishAccounts(),agentAttribution:'caller_reported',operationActors:true,finalPublishPlatforms:['x','xhs'],submit:true,manuscriptVersion:2,requiredCreate:['column','scheduledAt','actor'],requiredFill:['mode'],scheduledPublish:'recorded_only',noteLimit:500,fillModes:['draft','publish'],publishPlatforms:['x','xhs']});
+  if (u.pathname === '/api/prep/contract' && req.method === 'GET') return send(res,200,{version:4,...(xhsPublishing.active?{xhsScheduling:'/api/xhs/publishing',xhsAnalytics:'/api/xhs/analytics'}:{}),columnOnly:true,columns:readPrepColumns(db),columnSelection:'caller_selects_defined',columnManagement:true,xMultiAccount:true,xAccounts:listXAccounts(db,config).map(({id,label,handle})=>({id,label,handle})),defaultXAccount:'default',xAccountSelection:'accountId',comments:{contract:'/api/comments/contract',page:'/p#/comments'},requiredXFill:['accountId'],xPublishAccounts:xPublishAccounts(),agentAttribution:'caller_reported',operationActors:true,finalPublishPlatforms:['x','xhs'],submit:true,manuscriptVersion:2,requiredCreate:['column','scheduledAt','actor'],requiredFill:['mode'],scheduledPublish:'recorded_only',noteLimit:500,fillModes:['draft','publish'],publishPlatforms:['x','xhs']});
   if(u.pathname==='/api/prep/columns') {
     if(!isLoopback(req.socket.remoteAddress)||!localRequestAllowed(req))return send(res,403,{code:'LOCAL_ONLY',error:'栏目管理仅允许同源本机调用'});
     if(req.method==='GET')return send(res,200,{ok:true,columns:readPrepColumns(db)});

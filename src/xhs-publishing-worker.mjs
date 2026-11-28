@@ -2,6 +2,8 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { collectManager, manager } from './xhs-creator-dom.mjs';
+import { collectCreatorAnalytics } from './xhs-analytics.mjs';
 
 function verifyChromeOwner(profile) {
   const rows = execFileSync('/usr/sbin/lsof', ['-nP', '-iTCP:9333', '-sTCP:LISTEN', '-Fpnc'],
@@ -43,13 +45,36 @@ async function confirmPublicPage(published) {
 
 async function run(operation, directory, taskRoot, digest, account, schedule, profile) {
   const load = name => import(pathToFileURL(path.join(directory, name)).href);
+  verifyChromeOwner(profile);
+  const editor = await load('web-preview.mjs');
+  if (operation === 'analytics') {
+    return collectCreatorAnalytics(await editor.connectChrome(), account, JSON.parse(taskRoot));
+  }
   const { openProject, readJson, requireThat, validateProject } = await load('project.mjs');
+  const publishing = await load('schedule-submit.mjs');
+  if (operation === 'withdraw') {
+    const attempt = readJson(path.join(taskRoot, 'program-schedule-submit-attempt.json'));
+    publishing.requireMatchingAttempt(attempt, path.basename(taskRoot), digest, account, schedule);
+    requireThat(attempt.platformConfirmed === true && /^[a-f0-9]{24}$/i.test(attempt.noteId ?? ''), '没有有效的原定时作品 ID');
+    const { shim, cdp } = await editor.connectChrome();
+    try {
+      for (let i = 0; i < 2; i++) {
+        const tab = await shim.chrome.tabs.create({ url: manager, active: false });
+        try {
+          const snapshot = await collectManager(cdp, tab.id, account);
+          requireThat(!snapshot.rows.some(row => row.id === attempt.noteId), '原笔记仍在创作中心，档期保持占用');
+        } finally {
+          await shim.chrome.tabs.remove(tab.id).catch(() => {});
+        }
+      }
+      return { state: 'withdrawn', noteId: attempt.noteId, evidence: 'creator-manager-full-absence-twice', verifiedAt: new Date().toISOString() };
+    } finally {
+      shim.closeConnection();
+    }
+  }
   const project = openProject(taskRoot);
   const candidate = validateProject(project);
   requireThat(candidate.digest === digest, '稿件摘要变化，请核对原记录');
-  verifyChromeOwner(profile);
-  const editor = await load('web-preview.mjs');
-  const publishing = await load('schedule-submit.mjs');
   if (operation === 'preview') {
     await editor.previewWeb(project, candidate, digest, account);
     const state = await editor.previewSchedule(project, candidate, digest, account, schedule);
