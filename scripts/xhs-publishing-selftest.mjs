@@ -50,11 +50,18 @@ const mockProject = {
   scheduleAttemptFile: path.join(home, 'no-attempt.json'), readState: () => projectState,
   setState: (phase, details) => (projectState = { phase, ...details }),
 };
-const mockEditor = { async previewWeb() {
-  if (projectState.phase === '待确认') return { ...projectState, alreadyPrepared: true };
-  chromeTargetScope.getStore().onCreate(editorTabs[1].id, editorTabs[1].url);
-  return mockProject.setState('待确认', { submitClicked: false, imageOrderVerified: true });
-} };
+const mockEditor = {
+  async previewWeb() {
+    if (projectState.phase === '待确认') return { ...projectState, alreadyPrepared: true };
+    chromeTargetScope.getStore().onCreate(editorTabs[1].id, editorTabs[1].url);
+    return mockProject.setState('待确认', { submitClicked: false, imageOrderVerified: true });
+  },
+  async findApprovedEditor() { return 1; },
+  async connectChrome() {
+    return { shim: { chrome: { tabs: { update: async () => {} } }, closeConnection() {} },
+      cdp: { evaluate: async () => null, waitFor: async () => true } };
+  },
+};
 assert.equal(await prepareXhsEditor(mockEditor, mockProject, {}, 'fixture', 'Fixture', async () => []), editorTabs[1].id);
 assert.equal(projectState.editorTargetId, editorTabs[1].id);
 assert.equal(projectState.submitClicked, false);

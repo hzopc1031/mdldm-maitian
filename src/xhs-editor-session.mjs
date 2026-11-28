@@ -4,6 +4,7 @@ import { chromeTargetScope } from './chrome-target-scope.mjs';
 const editorUrl = /^https:\/\/creator\.xiaohongshu\.com\/publish\/publish(?:\?|$)/;
 const targetIdPattern = /^[a-f0-9]{32}$/i;
 const chrome = '127.0.0.1:9333';
+const scheduleSwitch = 'document.querySelector(".post-time-switch-container .d-switch-simulator")';
 
 // A tab may be suspended or waiting for a dialog. Inspect it without activating it,
 // enabling Page events, or sending input, and close the inspection socket on timeout.
@@ -86,19 +87,26 @@ export async function prepareXhsEditor(editor, project, candidate, digest, accou
   }
   if (!targetIdPattern.test(targetId)) throw new Error('图文已预览，但没有收到原编辑页编号');
 
-  if (prepared.alreadyPrepared) {
-    await withXhsEditor(targetId, async () => {
-      const { shim, cdp } = await editor.connectChrome();
-      try {
-        const id = await editor.findApprovedEditor(shim, cdp, candidate, account);
-        await editor.verifyEditorImages(cdp, id, candidate);
-      } finally {
-        shim.closeConnection();
-      }
-    });
-  }
   const { phase, updatedAt, id, ...details } = project.readState();
   project.setState(phase, { ...details, editorTargetId: targetId });
+  await withXhsEditor(targetId, async () => {
+    const { shim, cdp } = await editor.connectChrome();
+    try {
+      const tab = await editor.findApprovedEditor(shim, cdp, candidate, account);
+      if (prepared.alreadyPrepared) await editor.verifyEditorImages(cdp, tab, candidate);
+      await shim.chrome.tabs.update(tab, { active: true });
+      await cdp.evaluate(tab, `${scheduleSwitch}?.scrollIntoView({ block: "center", behavior: "instant" })`);
+      const ready = await cdp.waitFor(tab, `(() => {
+        const toggle = ${scheduleSwitch};
+        const rect = toggle?.getBoundingClientRect();
+        return Boolean(rect?.width && rect.height && toggle.contains(
+          document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)));
+      })()`, 3500, 150);
+      if (!ready) throw new Error('定时开关还未显示在可操作位置，请核对原编辑页');
+    } finally {
+      shim.closeConnection();
+    }
+  });
   return targetId;
 }
 
