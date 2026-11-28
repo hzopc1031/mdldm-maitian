@@ -1,6 +1,12 @@
+## 2026-11-28 小红书站内研究与高赞评论
+
+Codex 在 `codex/xhs-preview-readback` 复用 9333 增加站内搜索和详情接口，以及自有笔记的评论样本。独立浏览器工作进程已实测 15 条「最多点赞」结果和封面，沿原作品 ID 打开详情读到正文、话题、收藏数和 10 条排序评论。18787 接口联调记录见同级证据 `evidence/xhs-research-20261128/`。
+
 ## 2026-11-28 小红书定时预览回读
 
-Codex 在独立工作树 `codex/xhs-preview-readback` 排查 `sw-2026-11-29-evening`。首轮图文验收已落盘，原稿页仍为 Seawake，另外 9 个编辑页的 DevTools 回读超时。改动范围为小红书定时编辑页认领、原稿回读与调用者归属。按用户授权沿原稿实测到定时预览，发布交给 Gemini。
+Codex 在独立工作树 `codex/xhs-preview-readback` 修复 `sw-2026-11-29-evening`。首轮图文验收已落盘，原稿页仍为 Seawake，另外 9 个编辑页的 DevTools 回读超时。改用有时限的原稿认领及原标签绑定。18787 从 PID 70469 切换至 71167，备份见同级项目证据 `evidence/xhs-preview-readback-20261128/deploy.log`，26 张表在重启前后一致。
+
+22:19 经 18787 沿原 ID、摘要、标签与 5 张图实测，约 6.9 秒返回 `editor_verified`，定时时间回读为 2026-11-29 21:30（北京时间）。无提交记录，发布由获用户授权的 Gemini 接手。见同一证据目录 `执行记录.md` 与 `program-schedule-preview.png`。
 
 ## 2026-11-28 小红书档期核对与数据接口
 

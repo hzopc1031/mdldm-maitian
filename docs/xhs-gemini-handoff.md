@@ -29,6 +29,7 @@ curl --fail-with-body -sS "$base/api/xhs/publishing" \
 
 - `check` 接受 `id`（3–80 位小写字母、数字、连字符）、`title`、`body`、`topics`、`images`（有序的本机 PNG 绝对路径）、`sources`、`scheduledFor`、`actor:{"sessionId":"实际 Gemini 会话标识"}`。样例时间格式是 `2030-01-02T19:00:00+08:00`。常规仍用三档，也可传其他未到期、精确到分钟的北京时间，例如 `2030-01-02T13:14:00+08:00`。最终以平台预览和定时回执为准。每条来源提供 `title` 和 `evidence`，再给无凭据的 HTTPS `url` 或本地证据正文 `text`。检查会固化本次文图并返回 `digest`。
 - `preview` 接受 `id,digest,actor`，会操作真实创作中心。提交确认过的稿件前先取得对应的操作授权。麦田负责验证专用 Chrome 归属、创作者昵称、所选图片的内容和顺序、正文、标题、话题与定时设置。看到 `editor_verified` 才算成功，稿件此时留在编辑器。
+- 已到 `editor_verified` 的原稿保留在原编辑页，提交前读取现有回执。2026-11-28 已在 18787 用 `sw-2026-11-29-evening`（摘要前缀 `c673edec`）实测预览通过，显示 `2026-11-29 21:30`，待 Gemini 按用户授权提交。
 - `submit` 接受 `id,digest,actor,authorizationRef`。授权引用应能回溯到用户明确批准的稿件、账号和时间。HTTP 202 仅表示开始。轮询 `GET /api/xhs/publishing?id=原ID`，看到 `scheduled` 才能报告平台已定时。
 - `verify` 接受 `id,digest,actor`。核对历史记录时传该旧 `id` 和 `actor` 即可。它读取原提交凭证和平台状态。旧稿已有定时、状态待查或审核未通过时查原记录，避免重新提交与重建。
 - 用户在平台手动删除了已定时的笔记时，传 `{"action":"withdraw","id":"原稿ID","actor":{"sessionId":"本次会话"},"authorizationRef":"用户确认已删除的指令引用"}`。新版麦田稿件另带原摘要 `digest`。等工作完成后读回原 ID，只有两次独立完整列表都确认原作品 ID 不存在时才出现 `withdrawn` 并释放档期。原笔记仍存在、账号不符、平台超时或分页不完整时，原定时占用继续保留。
@@ -42,4 +43,10 @@ curl --fail-with-body -sS "$base/api/xhs/publishing" \
 
 - `GET /api/xhs/analytics` 读取最近一次本地缓存。`GET /api/xhs/analytics?refresh=1` 发起一次只读采集，返回 HTTP 202 时用普通 GET 轮询 `refreshing`。采集失败保留上次数据，查看 `error` 和 `fetchedAt`。缓存超过 15 分钟标为 `stale`。
 - `accountMetrics` 提供粉丝总数、总获赞与收藏、近 7 日净增粉和主页访客及页面统计周期。笔记列表按原 `noteId` 关联发布 ID，缺少 ID 时要求唯一的标题和平台时间分钟都一致。曝光、观看、封面 CTR、点赞、评论、收藏、分享、单篇涨粉、人均观看秒数来自创作中心内容分析。CTR 单位是百分数，例如 `7.1` 表示 7.1%。没读到的数字为 `null`。`moderationFlags` 只记录可见的平台提示，空数组表示页面未显示相应提示。`contentCoverage` 给出内容分析表读到的条数和平台总数。`managerCoverage` 单独标记笔记管理读取是否完整。管理列表暂时缺页时，仍可返回内容分析表的指标。缺稳定标识的作品保留 `noteId:null`。
-- `GET /api/xhs/analytics?refresh=1&noteId=作品ID&sort=latest&limit=10` 刷新单篇评论样本，`sort` 可设 `top`，`limit` 可设 10–20。创作中心当前显示评论总数。评论正文采样尝试读取同一作品可见公开页，网页不可访问或控件不匹配时返回 `unavailable`，与创作中心明确为 0 的 `empty` 分开。可用时按已读取的样本排序，排序字段缺失时标为 `page-order`。
+- `GET /api/xhs/analytics?refresh=1&noteId=作品ID&sort=top&limit=10` 刷新单篇评论样本，`sort` 还可设 `latest`，`limit` 可设 10–20。普通 GET 轮询时沿用 `noteId`、`sort` 和 `limit`。麦田按标题从站内搜索打开原作品 ID，核对详情标题后读取可见评论。高赞样本也出现在该篇的 `topComments`。评论状态为 `ok`、`empty` 或 `unavailable` 等。样本按可读点赞数或时间排序，只有页面顺序时标为 `page-order`，有部分已知数值时标为 `top-known` 或 `latest-known`。
+
+## 站内选题研究
+
+- `GET /api/xhs/research?q=关键词&sort=popular&limit=15` 在小红书网页搜索，使用「最多点赞」筛选，返回最多 15 条。每条包含 `noteId`、`title`、`author`、`likes`、`collects`、`noteType`（`image` 或 `video`）、`coverUrl` 与 `url`。列表中未显示的数字为 `null`。
+- `GET /api/xhs/research/note?url=上一步返回的作品地址` 打开对应结果，返回正文、话题、可读赞藏数与至多 10 条高赞评论。传 URL 时用查询参数编码。详情可以复用最近的搜索上下文，也可传 `q` 指定用来定位原作品的关键词。作品不可访问时查看 `status:unavailable` 和 `note:null`。高赞顺序基于已显示样本。
+- 首次请求收到 HTTP 202 时用相同 URL 轮询。浏览器新读取全局间隔 30 秒，HTTP 429 按 `Retry-After` 等待，缓存有效期为 15 分钟。其他专用浏览器操作进行中时，新读取返回 HTTP 409。搜索与详情只操作自建浏览器标签。

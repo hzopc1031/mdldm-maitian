@@ -10,6 +10,7 @@ import { completeManager, creatorOrigin } from '../src/xhs-creator-dom.mjs';
 import { parseAccount, joinCreatorNotes, rankComments } from '../src/xhs-analytics.mjs';
 import { createXhsAnalyticsCache, linkAnalyticsNotes } from '../src/xhs-analytics-cache.mjs';
 import { findExistingXhsEditor } from '../src/xhs-editor-session.mjs';
+import { createXhsResearchCache } from '../src/xhs-research-cache.mjs';
 
 const directory = process.env.MAITIAN_XHS_SOURCE ?? path.join(os.homedir(), 'Documents/ChatGPT/手机监控/maitian-xhs-local');
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'maitian-xhs-selftest-'));
@@ -42,6 +43,40 @@ startedProbes = 0;
 await assert.rejects(findTab([editorTabs[1].id, editorTabs[2].id]), /多个编辑页/);
 startedProbes = 0;
 await assert.rejects(findTab([]), /1 个编辑页未响应/);
+
+let time = Date.now();
+let researchAvailable = true;
+let researchCalls = 0;
+const research = createXhsResearchCache({
+  now: () => time, canRefresh: () => researchAvailable,
+  collect: async ({ query, noteId: selected, source }) => {
+    researchCalls++;
+    await wait(0);
+    if (selected) assert.deepEqual(source, { query: '模拟关键词', popular: true });
+    return { status: 'ok', fetchedAt: new Date(time).toISOString(),
+      ...(query ? { items: [{ noteId }, { noteId: '1'.repeat(24) }] } : { note: { noteId: selected } }) };
+  },
+});
+const keyword = new URLSearchParams({ q: '模拟关键词', limit: '1' });
+const detail = new URLSearchParams({ url: 'https://www.xiaohongshu.com/explore/' + noteId });
+assert.throws(() => research.read(new URLSearchParams({ url: 'http://localhost/explore/' + noteId }), true), { status: 400 });
+assert.throws(() => research.read(new URLSearchParams({ q: '搜索', limit: '16' }), false), { status: 400 });
+assert.throws(() => research.read(keyword, false, true), { status: 409 });
+assert.equal(research.read(keyword, false).refreshing, true);
+assert.equal(research.read(keyword, false).refreshing, true);
+assert.throws(() => research.read(detail, true), { status: 409 });
+await wait(5);
+assert.deepEqual(research.read(keyword, false).items, [{ noteId }]);
+assert.equal(researchCalls, 1);
+assert.throws(() => research.read(detail, true), { status: 429, retryAfter: 30 });
+time += 30_001;
+researchAvailable = false;
+assert.throws(() => research.read(detail, true), { status: 409 });
+assert.equal(research.read(keyword, false, true).items.length, 1);
+researchAvailable = true;
+assert.equal(research.read(detail, true).refreshing, true);
+await wait(5);
+assert.equal(research.read(detail, true).note.noteId, noteId);
 
 function chunk(name, bytes) {
   const result = Buffer.alloc(bytes.length + 12);
@@ -174,6 +209,7 @@ try {
   assert.equal(linkAnalyticsNotes(analysisOnly, [{ id, noteId, title: '模拟笔记',
     scheduledFor: '2026-11-27T19:15:00+08:00' }])[0].linkedBy, 'title-and-minute');
   assert.deepEqual(rankComments([{ text: '第一条', liked: '1' }, { text: '高赞条', liked: '3' }], 'top', 10).items.map(i=>i.text), ['高赞条','第一条']);
+  assert.deepEqual(rankComments([{ text: '未知' }, { text: '高赞条', liked: '3' }], 'top', 10).items.map(i=>i.text), ['高赞条','未知']);
   assert.equal(rankComments([{ text: '时间未知', time: null }], 'latest', 10).order, 'page-order');
   let failAnalytics = false;
   const analytics = createXhsAnalyticsCache({

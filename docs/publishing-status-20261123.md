@@ -106,3 +106,7 @@
 ## 2026-11-27 22:05 原评论同ID已核验sent
 
 unknown实为已发2126313854116474963。修复独立核验标签、候选落盘及完整祖先等待，新增verify只读补验；正式2692→6892，沿原ID经真实公开核验转sent，未再发送。3次attempts/来源保持、其他10表不变，五项回归及隔离UI通过。详见handoff和evidence/comment-verification-20261127/执行记录.md。
+
+## 2026-11-28 22:19 小红书原稿定时预览
+
+`sw-2026-11-29-evening` 经 18787 同 ID 实测 6.9 秒达到 `editor_verified`。使用 9333 的 Seawake 原编辑页回读 5 张原图和 11-29 21:30 的定时时间。预览保存编辑页编号，后续授权提交沿原页核验。见 [交接](handoff.md) 与同级证据 `evidence/xhs-preview-readback-20261128/`。

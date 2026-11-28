@@ -5,6 +5,8 @@ import { pathToFileURL } from 'node:url';
 import { collectManager, manager } from './xhs-creator-dom.mjs';
 import { collectCreatorAnalytics } from './xhs-analytics.mjs';
 import { findExistingXhsEditor, originalXhsEditor, prepareXhsEditor, withXhsEditor } from './xhs-editor-session.mjs';
+import { collectXhsResearch } from './xhs-research.mjs';
+import { chromeTargetScope } from './chrome-target-scope.mjs';
 
 function verifyChromeOwner(profile) {
   const rows = execFileSync('/usr/sbin/lsof', ['-nP', '-iTCP:9333', '-sTCP:LISTEN', '-Fpnc'],
@@ -48,6 +50,10 @@ async function run(operation, directory, taskRoot, digest, account, schedule, pr
   const load = name => import(pathToFileURL(path.join(directory, name)).href);
   verifyChromeOwner(profile);
   const editor = await load('web-preview.mjs');
+  if (operation === 'research') {
+    return chromeTargetScope.run({ commandTimeoutMs: 7000 }, async () =>
+      collectXhsResearch(await editor.connectChrome(), JSON.parse(taskRoot)));
+  }
   if (operation === 'analytics') {
     return collectCreatorAnalytics(await editor.connectChrome(), account, JSON.parse(taskRoot));
   }

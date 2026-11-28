@@ -93,11 +93,16 @@ export function createXhsAnalyticsCache({ workspace, account, getPublished, coll
     const sample = commentId ? cached?.commentSamples?.[commentId + '|' + picked.sort] : null;
     const comments = sample ? { ...sample, stale: Date.now() - Date.parse(sample.fetchedAt) > defaultAgeMs,
       items: sample.items.slice(0,picked.limit) } : { noteId: commentId ?? null, status: commentId ? 'not_cached' : 'no_candidate', items: [] };
+    const notes = cached ? linkAnalyticsNotes(cached.notes, getPublished()).map(note => {
+      const sample = cached.commentSamples?.[note.noteId + '|top'];
+      return sample ? { ...note, topComments: sample.items.slice(0, picked.limit),
+        topCommentsStatus: sample.status, topCommentsFetchedAt: sample.fetchedAt } : note;
+    }) : [];
     return { enabled: true, account, fetchedAt: cached?.fetchedAt ?? null, refreshing: currentRequest !== null, error,
       stale: !cached || Date.now() - Date.parse(cached.fetchedAt) > defaultAgeMs,
       accountMetrics: cached?.accountMetrics ?? null, contentAnalysis: cached?.contentAnalysis ?? null,
       contentCoverage: cached?.contentCoverage ?? null, managerCoverage: cached?.managerCoverage ?? null,
-      notes: cached ? linkAnalyticsNotes(cached.notes, getPublished()) : [], comments };
+      notes, comments };
   }
   return { read, busy: () => currentRequest !== null };
 }

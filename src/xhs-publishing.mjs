@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { createXhsAnalyticsCache } from './xhs-analytics-cache.mjs';
+import { createXhsResearchCache } from './xhs-research-cache.mjs';
 
 const worker = fileURLToPath(new URL('./xhs-publishing-worker.mjs', import.meta.url));
 const route = '/api/xhs/publishing';
@@ -69,6 +70,7 @@ export function createXhsPublishing({ db, home, root, settings, browserRun, reda
     read: () => ({ enabled: false, timezone: 'Asia/Shanghai', slots }),
     start: () => fail('18787 小红书本机适配尚未启用', 503),
     analytics: () => fail('18787 小红书本机适配尚未启用', 503),
+    research: () => fail('18787 小红书本机适配尚未启用', 503),
   };
   const workspace = path.join(home, 'data', 'xhs-publishing');
   fs.mkdirSync(workspace, { recursive: true, mode: 0o700 });
@@ -177,8 +179,10 @@ export function createXhsPublishing({ db, home, root, settings, browserRun, reda
   }
 
   let running = false;
+  const research = createXhsResearchCache({ redactor, canRefresh: () => !running && !analytics.busy(),
+    collect: opts => run('research', { account: config.account, scheduledFor: '' }, JSON.stringify(opts), '') });
   const analytics = createXhsAnalyticsCache({
-    workspace, account: config.account, redactor, canRefresh: () => !running,
+    workspace, account: config.account, redactor, canRefresh: () => !running && !research.busy(),
     collect: opts => run('analytics', { account: config.account, scheduledFor: '' }, JSON.stringify(opts), ''),
     getPublished: () => [...records().filter(r => r.source !== 'legacy'), ...legacy()]
       .filter(r => r.account === config.account && ['published','creator_published','review_rejected','scheduled'].includes(r.state))
@@ -198,7 +202,7 @@ export function createXhsPublishing({ db, home, root, settings, browserRun, reda
   async function start(input) {
     assert(input && validId(input.id) && ['check', ...Object.keys(publishingResults)].includes(input.action),
       '请提供有效稿件 ID 和动作');
-    assert(!running && !analytics.busy(), '小红书另有操作正在运行', 409);
+    assert(!running && !analytics.busy() && !research.busy(), '小红书另有操作正在运行', 409);
     const submittedBy = actor(input.actor, input.action);
     if (input.action === 'check') return check(input, submittedBy);
     const id = input.id;
@@ -281,7 +285,8 @@ export function createXhsPublishing({ db, home, root, settings, browserRun, reda
     })();
     return { ...started, id };
   }
-  return { active: true, busy: () => running || analytics.busy(), read: readStatus, start, analytics: analytics.read };
+  return { active: true, busy: () => running || analytics.busy() || research.busy(), read: readStatus, start,
+    analytics: analytics.read, research: research.read };
 }
 
 const labels = {
