@@ -10,6 +10,8 @@ Codex 在独立工作树 `codex/xhs-preview-readback` 修复 `sw-2026-11-29-even
 
 22:19 经 18787 沿原 ID、摘要、标签与 5 张图实测，约 6.9 秒返回 `editor_verified`，定时时间回读为 2026-11-29 21:30（北京时间）。无提交记录，发布由获用户授权的 Gemini 接手。见同一证据目录 `执行记录.md` 与 `program-schedule-preview.png`。
 
+最终复查发现原 Chrome 标签已关闭，关闭缘由未确认。允许同 ID、同摘要恢复预览，沿 5 张原图重建编辑页，并在操作定时前滚动到开关、核对可点击位置。22:41 用最终服务 PID 73367 复验，2.7 秒返回 `editor_verified`，真实编辑页再次读到 Seawake、5 张图和 2026-11-29 21:30。无提交回执。备份见同一证据目录 `deploy-final.log`，最终验收见 `final-acceptance.log` 和 `final-preview.png`。
+
 ## 2026-11-28 小红书档期核对与数据接口
 
 Codex 在独立工作树 `codex/xhs-withdraw-analytics` 补充手动删除后的撤回核对、创作中心只读数据及自定义未来定时。此前三条撤回记录已在 18787 回读为 `withdrawn`。撤回核对沿原 ID，保留已有回执、档期互斥和专用 Chrome 归属校验。改动范围限小红书接口与其帮助文档。
