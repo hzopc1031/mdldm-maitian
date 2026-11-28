@@ -100,7 +100,8 @@ export function createXhsPublishing({ db, home, root, settings, browserRun, reda
   // A restart never converts an interrupted submission into another click.
   for (const record of records().filter(item => item.running)) {
     const operation = record.running;
-    save({ ...record, running: null, state: operation === 'submit' ? 'submitted_unconfirmed' : record.state,
+    save({ ...record, running: null, state: operation === 'submit' ? 'submitted_unconfirmed' :
+      operation === 'preview' ? 'checked' : record.state,
       error: '服务重启，操作结果待核对' });
   }
 
@@ -223,7 +224,7 @@ export function createXhsPublishing({ db, home, root, settings, browserRun, reda
       '同账号的这档已有稿件或提交回执，请先核对原记录', 409);
       assert(!fs.existsSync(attemptFile), '原稿已有提交记录，只能核对', 409);
     }
-    if (input.action === 'preview') assert(record.state === 'checked', '只有通过检查的稿件可进入编辑器', 409);
+    if (input.action === 'preview') assert(['checked', 'editor_verified'].includes(record.state), '只有通过检查的稿件可进入编辑器', 409);
     if (input.action === 'submit') {
       assert(record.state === 'editor_verified', '须先在编辑器核对图文和时间', 409);
     }
@@ -273,11 +274,12 @@ export function createXhsPublishing({ db, home, root, settings, browserRun, reda
         const status = entry.state === 'submitted_unconfirmed' && ['scheduled','creator_published'].includes(record.state)
           ? record.state : entry.state;
         const state = status ?? (result?.rejected ? 'review_rejected' :
-          input.action === 'submit' ? 'submitted_unconfirmed' : record.state);
+          input.action === 'submit' ? 'submitted_unconfirmed' : input.action === 'preview' ? 'checked' : record.state);
         save({ ...started, ...entry, state, error, running: null, updatedAt: nowIso(),
           operations: [...(record.operations ?? []), { ...operation, state, finishedAt: nowIso() }] });
       } catch {
-        save({ ...started, state: input.action === 'submit' ? 'submitted_unconfirmed' : record.state,
+        save({ ...started, state: input.action === 'submit' ? 'submitted_unconfirmed' :
+          input.action === 'preview' ? 'checked' : record.state,
           error: '回执校验失败，保留原记录', running: null, updatedAt: nowIso() });
       } finally {
         running = false;

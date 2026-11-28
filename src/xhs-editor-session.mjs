@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { chromeTargetScope } from './chrome-target-scope.mjs';
 
 const editorUrl = /^https:\/\/creator\.xiaohongshu\.com\/publish\/publish(?:\?|$)/;
@@ -32,13 +33,14 @@ function inspectTarget(targetId, inspect, timeoutMs = 2500) {
   }).finally(() => { clearTimeout(timer); socket.close(); });
 }
 
+async function listTargets() {
+  const response = await fetch(`http://${chrome}/json/list`, { signal: AbortSignal.timeout(3000) });
+  if (!response.ok) throw new Error('无法读取小红书专用 Chrome 的编辑页');
+  return response.json();
+}
+
 export async function findExistingXhsEditor(editor, candidate, account, {
-  list = async () => {
-    const response = await fetch(`http://${chrome}/json/list`, { signal: AbortSignal.timeout(3000) });
-    if (!response.ok) throw new Error('无法读取小红书专用 Chrome 的编辑页');
-    return response.json();
-  },
-  inspect = inspectTarget,
+  list = listTargets, inspect = inspectTarget, allowMissing = false,
 } = {}) {
   const targets = (await list()).filter(t => t.type === 'page' && targetIdPattern.test(t.id) && editorUrl.test(t.url));
   const probes = await Promise.allSettled(targets.map(async ({ id }) => {
@@ -54,20 +56,34 @@ export async function findExistingXhsEditor(editor, candidate, account, {
   const matches = probes.flatMap(result => result.status === 'fulfilled' && result.value ? [result.value] : []);
   if (matches.length > 1) throw new Error('多个编辑页与原稿匹配，请保留一个原编辑页后续办');
   if (!matches.length) {
+    if (allowMissing) return null;
     const unavailable = probes.filter(result => result.status === 'rejected').length;
     throw new Error(`未找到账号及内容匹配的原编辑页${unavailable ? `（${unavailable} 个编辑页未响应）` : ''}，请检查 9333 窗口`);
   }
   return matches[0];
 }
 
-export async function prepareXhsEditor(editor, project, candidate, digest, account) {
+export async function prepareXhsEditor(editor, project, candidate, digest, account, list = listTargets) {
   let createdTarget;
-  const prepared = await chromeTargetScope.run({ onCreate: (id, url) => {
+  const uploadOrReuse = () => chromeTargetScope.run({ onCreate: (id, url) => {
     if (editorUrl.test(url)) createdTarget = id;
   } }, () => editor.previewWeb(project, candidate, digest, account));
-  const targetId = targetIdPattern.test(prepared.editorTargetId)
-    ? prepared.editorTargetId
-    : prepared.alreadyPrepared ? await findExistingXhsEditor(editor, candidate, account) : createdTarget;
+  let prepared = await uploadOrReuse();
+  let targetId = createdTarget;
+  if (prepared.alreadyPrepared) {
+    const bound = originalXhsEditor(project);
+    const targets = await list();
+    const closed = bound && !targets.some(tab => tab.id === bound);
+    targetId = bound && !closed ? bound :
+      await findExistingXhsEditor(editor, candidate, account, { list: async () => targets, allowMissing: closed });
+    if (!targetId && closed) {
+      // The prior browser target is gone. Rebuild only a preview, from the frozen draft.
+      if (fs.existsSync(project.scheduleAttemptFile)) throw new Error('原稿已存在提交记录，请沿原稿核对');
+      project.setState('待上传', { mode: 'web-preview', digest, account, scheduled: false, submitClicked: false });
+      prepared = await uploadOrReuse();
+      targetId = createdTarget;
+    }
+  }
   if (!targetIdPattern.test(targetId)) throw new Error('图文已预览，但没有收到原编辑页编号');
 
   if (prepared.alreadyPrepared) {

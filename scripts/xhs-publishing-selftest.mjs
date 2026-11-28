@@ -9,7 +9,8 @@ import { createXhsPublishing, xhsPublishingPage } from '../src/xhs-publishing.mj
 import { completeManager, creatorOrigin } from '../src/xhs-creator-dom.mjs';
 import { parseAccount, joinCreatorNotes, rankComments } from '../src/xhs-analytics.mjs';
 import { createXhsAnalyticsCache, linkAnalyticsNotes } from '../src/xhs-analytics-cache.mjs';
-import { findExistingXhsEditor } from '../src/xhs-editor-session.mjs';
+import { findExistingXhsEditor, prepareXhsEditor } from '../src/xhs-editor-session.mjs';
+import { chromeTargetScope } from '../src/chrome-target-scope.mjs';
 import { createXhsResearchCache } from '../src/xhs-research-cache.mjs';
 
 const directory = process.env.MAITIAN_XHS_SOURCE ?? path.join(os.homedir(), 'Documents/ChatGPT/手机监控/maitian-xhs-local');
@@ -43,6 +44,20 @@ startedProbes = 0;
 await assert.rejects(findTab([editorTabs[1].id, editorTabs[2].id]), /多个编辑页/);
 startedProbes = 0;
 await assert.rejects(findTab([]), /1 个编辑页未响应/);
+
+let projectState = { phase: '待确认', editorTargetId: editorTabs[0].id };
+const mockProject = {
+  scheduleAttemptFile: path.join(home, 'no-attempt.json'), readState: () => projectState,
+  setState: (phase, details) => (projectState = { phase, ...details }),
+};
+const mockEditor = { async previewWeb() {
+  if (projectState.phase === '待确认') return { ...projectState, alreadyPrepared: true };
+  chromeTargetScope.getStore().onCreate(editorTabs[1].id, editorTabs[1].url);
+  return mockProject.setState('待确认', { submitClicked: false, imageOrderVerified: true });
+} };
+assert.equal(await prepareXhsEditor(mockEditor, mockProject, {}, 'fixture', 'Fixture', async () => []), editorTabs[1].id);
+assert.equal(projectState.editorTargetId, editorTabs[1].id);
+assert.equal(projectState.submitClicked, false);
 
 let time = Date.now();
 let researchAvailable = true;
@@ -184,6 +199,9 @@ try {
   assert.equal((await service.start(withdraw)).state, 'withdrawn');
   assert.deepEqual(calls, ['preview', 'submit', 'verify', 'withdraw', 'withdraw']);
   const released = get('duplicate-slot');
+  await service.start({ action: 'preview', id: released.id, digest: released.digest, actor });
+  await waitDone();
+  assert.equal(get(released.id).state, 'editor_verified');
   await service.start({ action: 'preview', id: released.id, digest: released.digest, actor });
   await waitDone();
   assert.equal(get(released.id).state, 'editor_verified');
