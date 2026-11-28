@@ -1,3 +1,7 @@
+## 2026-11-28 小红书释放未提交预览
+
+Codex 在独立工作树 `codex/xhs-discard-preview` 增加麦田本地 `discard` 动作，范围是取消未提交预览的档期占用。工作台当前 21:30 原稿为 `editor_verified`，同档 `-v2` 为 `checked`。两版的选择和平台提交由用户另行确认。回归使用隔离账本和模拟浏览器。
+
 ## 2026-11-28 小红书站内研究与高赞评论
 
 Codex 在 `codex/xhs-preview-readback` 复用 9333 增加站内搜索和详情接口，以及自有笔记的评论样本。18787 从 PID 71167 切至 72727，备份与 26 张表核对见同级证据 `evidence/xhs-research-20261128/deploy.log`。

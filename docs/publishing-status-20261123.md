@@ -110,3 +110,7 @@ unknown实为已发2126313854116474963。修复独立核验标签、候选落盘
 ## 2026-11-28 22:19 小红书原稿定时预览
 
 `sw-2026-11-29-evening` 经 18787 同 ID 实测 6.9 秒达到 `editor_verified`。使用 9333 的 Seawake 原编辑页回读 5 张原图和 11-29 21:30 的定时时间。预览保存编辑页编号，后续授权提交沿原页核验。见 [交接](handoff.md) 与同级证据 `evidence/xhs-preview-readback-20261128/`。
+
+## 2026-11-28 小红书释放未提交预览
+
+`POST /api/xhs/publishing` 增加 `discard`，同原 ID 与摘要将仅预览的稿件标为 `preview_discarded`。同档替换稿按现有预览和提交步骤执行。见 [Gemini Neon 接手手册](xhs-gemini-handoff.md)。

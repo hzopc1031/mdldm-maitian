@@ -165,6 +165,7 @@ try {
 
   assert.equal(service.read().records[0].source, 'legacy');
   await assert.rejects(service.start({ action: 'submit', id: 'fixture-legacy', actor }), /旧稿只能核对/);
+  await assert.rejects(service.start({ action: 'discard', id: 'fixture-legacy', actor }), /旧稿只能核对/);
   const draft = { action: 'check', id, title: '模拟图文', body: '模拟正文', topics: ['模拟'], images: [image],
     scheduledFor, sources: [{ title: '测试依据', evidence: '只用于离线测试', text: '可核对的素材' }], actor };
   assert.equal((await service.start(draft)).state, 'checked');
@@ -184,6 +185,7 @@ try {
   await service.start({ action: 'submit', id, digest, actor, authorizationRef: 'fixture-approval' });
   await waitDone();
   assert.equal(get(id).state, 'submitted_unconfirmed');
+  await assert.rejects(service.start({ action: 'discard', id, digest, actor }), { status: 409 });
   await assert.rejects(service.start({ action:'withdraw', id, digest, actor, authorizationRef:'owner deletion' }), /缺少匹配的账号/);
   assert.equal(get(id).state, 'submitted_unconfirmed');
   await assert.rejects(service.start({ action: 'submit', id, digest, actor, authorizationRef: 'fixture-approval' }), /原稿已有提交记录/);
@@ -209,6 +211,40 @@ try {
   await service.start({ action: 'preview', id: released.id, digest: released.digest, actor });
   await waitDone();
   assert.equal(get(released.id).state, 'editor_verified');
+
+  const replacement = await service.start({ ...draft, id: 'replacement-draft', scheduledFor: released.scheduledFor });
+  const replacementAction = { id: replacement.id, digest: replacement.digest, actor };
+  const discard = { action: 'discard', id: released.id, digest: released.digest, actor };
+  await assert.rejects(service.start({ action: 'discard', ...replacementAction }), { status: 409 });
+  await assert.rejects(service.start({ action: 'preview', ...replacementAction }), { status: 409 });
+  await assert.rejects(service.start({ ...discard, digest: replacement.digest }), /原稿摘要/);
+  const dir = path.join(home, 'data', 'xhs-publishing', released.id);
+  const attemptPath = path.join(dir, 'program-schedule-submit-attempt.json');
+  fs.writeFileSync(attemptPath, '{}');
+  await assert.rejects(service.start(discard), /已有提交或平台回执/);
+  fs.rmSync(attemptPath);
+  const beforeDiscard = get(released.id);
+  const beforeFiles = fs.readdirSync(dir, { recursive: true });
+  const beforeDraft = fs.readFileSync(path.join(dir, 'draft.json'), 'utf8');
+  const beforeCalls = calls.length;
+  const discarded = await service.start(discard);
+  assert.equal(discarded.state, 'preview_discarded');
+  assert.equal(discarded.digest, beforeDiscard.digest);
+  assert.equal(discarded.scheduledFor, beforeDiscard.scheduledFor);
+  assert.deepEqual(discarded.operations.slice(0, -1), beforeDiscard.operations);
+  assert.equal(discarded.operations.at(-1).action, 'discard');
+  assert.deepEqual(discarded.operations.at(-1).actor, { ...actor, runtime: 'gemini' });
+  assert.deepEqual(await service.start(discard), discarded);
+  assert.equal(calls.length, beforeCalls);
+  assert.deepEqual(fs.readdirSync(dir, { recursive: true }), beforeFiles);
+  assert.equal(fs.readFileSync(path.join(dir, 'draft.json'), 'utf8'), beforeDraft);
+  assert.match(xhsPublishingPage(service.read()), /预览占位已释放/);
+  await assert.rejects(service.start({ ...discard, action: 'submit', authorizationRef: 'fixture-approval' }), /先在编辑器核对/);
+  await service.start({ action: 'preview', ...replacementAction });
+  await waitDone();
+  assert.equal(get(replacement.id).state, 'editor_verified');
+  await assert.rejects(service.start({ ...discard, action: 'preview' }), { status: 409 });
+  await service.start({ action: 'discard', ...replacementAction });
   await service.start({ action: 'preview', id: released.id, digest: released.digest, actor });
   await waitDone();
   assert.equal(get(released.id).state, 'editor_verified');
@@ -259,7 +295,7 @@ try {
   assert.equal(retained.fetchedAt, first.fetchedAt);
   assert.match(retained.error, /Fixture read failed/);
   assert.throws(() => analytics.read(new URLSearchParams({ noteId: 'bad' })), /公开作品 ID/);
-  console.log('XHS WORKBENCH PASS: frozen media, legacy slot, withdrawal, authorization, no re-submit, analytics cache and same-ID reconciliation. Browser mocked.');
+  console.log('XHS WORKBENCH PASS: frozen media, legacy slot, withdrawal, preview discard and same-slot replacement, authorization, no re-submit, analytics cache and same-ID reconciliation. Browser mocked.');
 } finally {
   db.close();
   fs.rmSync(home, { recursive: true, force: true });

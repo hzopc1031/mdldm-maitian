@@ -30,6 +30,7 @@ curl --fail-with-body -sS "$base/api/xhs/publishing" \
 - `check` 接受 `id`（3–80 位小写字母、数字、连字符）、`title`、`body`、`topics`、`images`（有序的本机 PNG 绝对路径）、`sources`、`scheduledFor`、`actor:{"sessionId":"实际 Gemini 会话标识"}`。样例时间格式是 `2030-01-02T19:00:00+08:00`。常规仍用三档，也可传其他未到期、精确到分钟的北京时间，例如 `2030-01-02T13:14:00+08:00`。最终以平台预览和定时回执为准。每条来源提供 `title` 和 `evidence`，再给无凭据的 HTTPS `url` 或本地证据正文 `text`。检查会固化本次文图并返回 `digest`。
 - `preview` 接受 `id,digest,actor`，会操作真实创作中心。提交确认过的稿件前先取得对应的操作授权。麦田负责验证专用 Chrome 归属、创作者昵称、所选图片的内容和顺序、正文、标题、话题与定时设置。看到 `editor_verified` 才算成功，稿件此时留在编辑器。
 - 已到 `editor_verified` 的原稿保留在编辑页，提交前读取现有回执。如果编辑页已关闭，沿原 ID 和摘要再次调用 `preview` 恢复编辑页。2026-11-28 已在 18787 用 `sw-2026-11-29-evening`（摘要前缀 `c673edec`）实测预览通过，显示 `2026-11-29 21:30`，待 Gemini 按用户授权提交。
+- 用户确认换稿时，对仅完成预览的旧版向同一接口发送 `{"action":"discard","id":"旧版原ID","digest":"旧版完整摘要","actor":{"sessionId":"本次会话"}}`。HTTP 200 且旧版为 `preview_discarded` 表示档期已释放，随后按原时间对选定版本执行 `preview`。麦田保留旧稿、预览证据及操作历史。旧版如需恢复，使用原 ID 和摘要重新预览，仍受同档互斥约束。有提交尝试或平台回执时沿原记录核对。
 - `submit` 接受 `id,digest,actor,authorizationRef`。授权引用应能回溯到用户明确批准的稿件、账号和时间。HTTP 202 仅表示开始。轮询 `GET /api/xhs/publishing?id=原ID`，看到 `scheduled` 才能报告平台已定时。
 - `verify` 接受 `id,digest,actor`。核对历史记录时传该旧 `id` 和 `actor` 即可。它读取原提交凭证和平台状态。旧稿已有定时、状态待查或审核未通过时查原记录，避免重新提交与重建。
 - 用户在平台手动删除了已定时的笔记时，传 `{"action":"withdraw","id":"原稿ID","actor":{"sessionId":"本次会话"},"authorizationRef":"用户确认已删除的指令引用"}`。新版麦田稿件另带原摘要 `digest`。等工作完成后读回原 ID，只有两次独立完整列表都确认原作品 ID 不存在时才出现 `withdrawn` 并释放档期。原笔记仍存在、账号不符、平台超时或分页不完整时，原定时占用继续保留。

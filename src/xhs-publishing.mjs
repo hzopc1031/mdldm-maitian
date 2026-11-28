@@ -14,6 +14,7 @@ const publishingResults = {
   verify: ['scheduled', 'review_rejected', 'creator_published', 'published', 'submitted_unconfirmed'],
   withdraw: ['withdrawn'],
 };
+const publishingActions = ['check', ...Object.keys(publishingResults), 'discard'];
 const validId = value => typeof value === 'string' && /^[a-z0-9][a-z0-9-]{2,79}$/.test(value);
 const fail = (message, status = 400) => { throw Object.assign(Error(message), { status }); };
 const assert = (condition, message, status) => { if (!condition) fail(message, status); };
@@ -124,7 +125,7 @@ export function createXhsPublishing({ db, home, root, settings, browserRun, reda
     }
     const list = [...records().filter(record => record.source !== 'legacy'), ...old];
     return { enabled: true, account: config.account, route, timezone: 'Asia/Shanghai', slots,
-      actions: ['check', ...Object.keys(publishingResults)], customScheduledTime: true, requirements: '新稿使用 1–9 张按序 PNG',
+      actions: publishingActions, customScheduledTime: true, requirements: '新稿使用 1–9 张按序 PNG',
       records: list.sort((a, b) => (b.scheduledFor ?? '').localeCompare(a.scheduledFor ?? '')) };
   }
 
@@ -201,7 +202,7 @@ export function createXhsPublishing({ db, home, root, settings, browserRun, reda
       }),
   });
   async function start(input) {
-    assert(input && validId(input.id) && ['check', ...Object.keys(publishingResults)].includes(input.action),
+    assert(input && validId(input.id) && publishingActions.includes(input.action),
       '请提供有效稿件 ID 和动作');
     assert(!running && !analytics.busy() && !research.busy(), '小红书另有操作正在运行', 409);
     const submittedBy = actor(input.actor, input.action);
@@ -216,6 +217,19 @@ export function createXhsPublishing({ db, home, root, settings, browserRun, reda
     const taskRoot = path.join(legacyRecord ? config.legacyTasks : workspace, id);
     const attemptFile = path.join(taskRoot, 'program-schedule-submit-attempt.json');
     if (!legacyRecord) assert(input.digest && input.digest === record.digest, '请使用检查通过的原稿摘要');
+    if (input.action === 'discard') {
+      assert(!record.running && ['editor_verified', 'preview_discarded'].includes(record.state),
+        '只能释放未提交的预览占位', 409);
+      const operations = record.operations ?? [];
+      assert(!fs.existsSync(attemptFile) && !record.noteId && !record.url && !record.publishedAt &&
+        !operations.some(operation => operation.action === 'submit'), '原稿已有提交或平台回执记录，不能释放预览占位', 409);
+      if (record.state === 'preview_discarded') return record;
+      const state = 'preview_discarded';
+      const at = nowIso();
+      return save({ ...record, state, error: null, updatedAt: at, operations: [
+        ...operations, { action: 'discard', actor: submittedBy, state, startedAt: at, finishedAt: at },
+      ] });
+    }
     if (input.action === 'preview' || input.action === 'submit') {
       scheduledTime(record.scheduledFor);
       assert(!old.some(row => row.scheduledFor === record.scheduledFor && !['review_rejected', 'withdrawn'].includes(row.state)) &&
@@ -224,7 +238,8 @@ export function createXhsPublishing({ db, home, root, settings, browserRun, reda
       '同账号的这档已有稿件或提交回执，请先核对原记录', 409);
       assert(!fs.existsSync(attemptFile), '原稿已有提交记录，只能核对', 409);
     }
-    if (input.action === 'preview') assert(['checked', 'editor_verified'].includes(record.state), '只有通过检查的稿件可进入编辑器', 409);
+    if (input.action === 'preview') assert(['checked', 'editor_verified', 'preview_discarded'].includes(record.state),
+      '只有通过检查的稿件可进入编辑器', 409);
     if (input.action === 'submit') {
       assert(record.state === 'editor_verified', '须先在编辑器核对图文和时间', 409);
     }
@@ -293,6 +308,7 @@ export function createXhsPublishing({ db, home, root, settings, browserRun, reda
 
 const labels = {
   checked: '本地检查通过', editor_verified: '编辑器已核对待提交', scheduled: '平台已定时',
+  preview_discarded: '预览占位已释放',
   submitted_unconfirmed: '提交结果待核对', review_rejected: '审核未通过', withdrawn: '已撤回',
   creator_published: '后台已发布，公开页待核对', published: '已发布',
 };
