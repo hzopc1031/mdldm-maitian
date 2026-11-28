@@ -79,8 +79,8 @@ try{
  for(const [id,views,total] of [[a.id,2,20],[b.id,3,30],['default',1,10]]){const o=overviewData(id);assert.equal(o.episodes.length,1);assert.equal(o.episodes[0].views,views);assert.equal(o.followers.find(r=>r.platform==='x').total,total);assert.equal(o.metrics.filter(r=>r.platform==='x').length,1);}
  assert.throws(()=>observe(b.id,'TravelDemo','101',999,999),/另一账户/);assert.equal(xFollowerRows(db,'TravelDemo').at(-1).total,30);
  assert.equal(prepCapabilities(xAccountConfig({...config,publishPrep:{x:{browserExecution:false}}},a.id,db)).x.browserEnabled,false);
- let calls=[],wrongReceipt=false;
- const prep=createPrepService({db,home:folder,root:folder,config,canUseXAccount:id=>[a.id,b.id].includes(id),runX:async input=>{calls.push(input);return {submitted:true,url:`https://x.com/${wrongReceipt?'OtherUser':input.account}/status/${calls.length+1000}`};}});
+ let calls=[],wrongReceipt=false,closedBeforeEditor=false;
+ const prep=createPrepService({db,home:folder,root:folder,config,canUseXAccount:id=>[a.id,b.id].includes(id),runX:async input=>{calls.push(input);if(closedBeforeEditor)throw new Error('本次 Chrome 进程提前退出；拒绝复用其他浏览器');return {submitted:true,url:`https://x.com/${wrongReceipt?'OtherUser':input.account}/status/${calls.length+1000}`};}});
  const input={platform:'x',content:'两个账户同一正文',source:{project:'离线多账户',column:'AI工具分享',runId:'same-run'}};
  assert.throws(()=>prep.create({...input,accountId:c.id}),/尚未登录绑定/);
  const pa=prep.create({...input,accountId:a.id}),pb=prep.create({...input,accountId:b.id});assert.notEqual(pa.id,pb.id);assert.notEqual(pa.contentDigest,pb.contentDigest);
@@ -89,6 +89,19 @@ try{
  assert.throws(()=>prep.start(pa.id,'publish'),/请选择/);assert.throws(()=>prep.start(pa.id,'publish',undefined,undefined,b.id),/目标不一致/);
  assert.equal(prep.start(pa.id,'publish',undefined,undefined,a.id).state,'running');await nextTurn();assert.equal(prep.get(pa.id).state,'published');assert.equal(calls[0].account,'NotebookDemo');assert.equal(calls[0].port,a.port);assert.equal(calls[0].profile,a.profile);
  wrongReceipt=true;prep.start(pb.id,'publish',undefined,undefined,b.id);await nextTurn();assert.equal(prep.get(pb.id).state,'unknown');assert.throws(()=>prep.start(pb.id,'publish',undefined,undefined,b.id),/核对|重跑/);assert.equal(calls.length,2);
+ const startup=prep.create({platform:'x',content:'启动前故障恢复',accountId:a.id});
+ assert.throws(()=>prep.start(pb.id,'publish',undefined,undefined,b.id,prep.get(pb.id).finishedAt),/进入 X 编辑器前/);
+ closedBeforeEditor=true;
+ prep.start(startup.id,'publish',undefined,undefined,a.id);await nextTurn();
+ const failedAt=prep.get(startup.id).finishedAt;
+ assert.throws(()=>prep.start(startup.id,'publish',undefined,undefined,a.id),/核对|重跑/);
+ assert.throws(()=>prep.start(startup.id,'publish',undefined,undefined,a.id,'old'),/进入 X 编辑器前/);
+ closedBeforeEditor=false;wrongReceipt=false;
+ prep.start(startup.id,'publish',undefined,undefined,a.id,failedAt);await nextTurn();
+ assert.equal(prep.get(startup.id).state,'published');
+ assert.equal(prep.get(startup.id).operations.length,2);
+ assert.equal(prep.get(startup.id).operations[1].retryFailedAt,failedAt);
+ assert.throws(()=>prep.start(startup.id,'publish',undefined,undefined,a.id,failedAt),/进入 X 编辑器前/);
  const proof={ok:true,platform:'x',account:'TravelDemo',url:'https://x.com/TravelDemo/status/777',checkedAt:captured};assert.throws(()=>writePreparationLink(db,pa.id,proof),/账户不一致/);
  const posts=createPostService({db,home:folder,config,prep,canUseXAccount:id=>[a.id,b.id].includes(id)}),actor={runtime:'codex',sessionId:'offline-only'};
  const post=posts.create({content:'平台原稿账户路由'},actor,{accountId:b.id,column:'AI实战详解',scheduledAt:new Date(Date.now()+36e5).toISOString()});

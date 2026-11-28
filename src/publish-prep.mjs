@@ -255,13 +255,26 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
     save(r); return r;
   }
   const jobFile = id => { get(id); return path.join(home, 'data', 'publish-prep', id, 'job.json'); };
-  function startX(r, kind, cap, actor, scoped) {
+  function startX(r, kind, cap, actor, scoped, retryFailedAt) {
     if (!['execute','draft','publish'].includes(kind)) throw new Error('X 文图任务不运行本地 skill 离线检查');
     if (kind==='draft' && !cap.draft?.supported) throw new Error(cap.draft?.label||'X 草稿未启用');
-    if (r.state === 'awaiting_user'||r.state === 'draft_saved'||r.state === 'published') return r;
-    if (r.state !== 'prepared') throw new Error('X 编辑器结果需本人核对，禁止直接重跑');
+    const file = jobFile(r.id);
+    if (retryFailedAt !== undefined) {
+      const previous = r.operations?.[0];
+      if (kind !== 'publish' || !scoped._xAccountRoute || r.state !== 'unknown' ||
+          r.operations?.length !== 1 || previous.kind !== 'publish' ||
+          previous.state !== 'unknown' || previous.finishedAt !== retryFailedAt ||
+          r.finishedAt !== retryFailedAt || r.url || r.evidence ||
+          r.error !== '本次 Chrome 进程提前退出；拒绝复用其他浏览器' ||
+          fs.existsSync(path.join(path.dirname(file), 'x-editor.json'))) {
+        throw new Error('仅可恢复已确认在进入 X 编辑器前退出的首次发布');
+      }
+    } else {
+      if (r.state === 'awaiting_user'||r.state === 'draft_saved'||r.state === 'published') return r;
+      if (r.state !== 'prepared') throw new Error('X 编辑器结果需本人核对，禁止直接重跑');
+    }
     if (!cap.browserEnabled) throw new Error(cap.reason);
-    const file = jobFile(r.id), job = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const job = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (job.submit !== false || contentDigestFor({ platform: r.platform,...(r.accountId?{accountId:r.accountId}:{}), job, episodeId: r.episodeId, test: r.test }) !== r.contentDigest) {
       throw new Error('X 文图素材已变化，禁止填写');
     }
@@ -269,10 +282,13 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
     if(r.account&&r.account.toLowerCase()!==account.toLowerCase())throw Error('稿件绑定账号与当前账号不一致');
     if(scoped._xAccountRoute&&kind==='execute')throw Error('新增X账户请选择存草稿或明确发布，避免关闭窗口后丢失未保存正文');
     const profile = scoped.publishPrep.x.browserProfile, port=scoped.publishPrep.x.browserPort??9336;
+    if (retryFailedAt !== undefined) r.operations[0].error ??= r.error;
     r.state = 'running';
     r.kind = kind;
-    const operation={kind,actor,...(r.accountId?{accountId:r.accountId,account}:{}),startedAt:new Date().toISOString()};
+    const operation={kind,actor,...(retryFailedAt===undefined?{}:{retryFailedAt}),...(r.accountId?{accountId:r.accountId,account}:{}),startedAt:new Date().toISOString()};
     r.operations=[...(r.operations??[]),operation];
+    delete r.error;
+    delete r.finishedAt;
     save(r);
     void (async () => {
       try {
@@ -307,13 +323,13 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
         r.error = redactL1(error.message, secrets);
       } finally {
         r.finishedAt = new Date().toISOString();
-        Object.assign(operation,{finishedAt:r.finishedAt,state:r.state});
+        Object.assign(operation,{finishedAt:r.finishedAt,state:r.state,...(r.error?{error:r.error}:{})});
         save(r);
       }
     })();
     return get(r.id);
   }
-  function start(id, kind, caller, approval, selectedAccountId) {
+  function start(id, kind, caller, approval, selectedAccountId, retryFailedAt) {
     const actor=caller===undefined?null:normalizePrepAgent(caller);
     if(db.prepare("SELECT 1 FROM publish_preparations WHERE json_extract(record,'$.state')='running'").get()) throw new Error('已有准备操作在运行');
     if (!['check', 'execute','draft','publish'].includes(kind)) throw new Error('不支持的动作');
@@ -333,7 +349,8 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
       else if(!cap.draft?.supported)throw new Error(cap.draft?.label||'此平台存草稿未启用');
     }
     if (r.readOnlyReceipt) throw new Error('历史回执只读；不能重新检查或上传');
-    if (r.platform === 'x') return startX(r, kind, cap, actor,scoped);
+    if (r.platform === 'x') return startX(r, kind, cap, actor,scoped,retryFailedAt);
+    if (retryFailedAt !== undefined) throw new Error('此恢复入口仅支持 X');
     if (kind === 'execute' && ['awaiting_user','draft_saved'].includes(r.state)) {
       const current = jobDigest(jobFile(id));
       if (current === r.checkedDigest) return r;

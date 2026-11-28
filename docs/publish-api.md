@@ -156,3 +156,7 @@ request.json 的建稿例子（`column`、`scheduledAt`、`actor` 三项必填�
 汇总采用同样的 loopback、Host、Origin、Fetch Metadata 和转发头校验，仅接受 GET，写请求405。`rows` 是原稿/旧记录行，`pending` 为全部 awaiting_user 项，`failures` 为失败与未知项，`platforms` 为动态平台元数据。状态页可按栏目筛选（`rows[].column`），只在出现两个及以上栏目时显示筛选按钮。所有状态映射唯一维护在 src/prep-status.mjs：prepared/generated→已生成，checked→检查通过，awaiting_user→已填好待你点，draft_saved→已存草稿，failed/check_failed→失败，unknown→未知，published→已发布；submitted/already_exists 仅证明提交/已有稿，显示未知，不能冒充公开发布。editing/idle→未生成，running→处理中，未识别状态→未知。
 
 失败详情保留原 code（兼容 skillCode）、message、hint、stderr 尾部和截图路径；缺字段显示未记录，不制造旧单证据。输出前复用 prep-skill-errors 的脱敏与4KB尾部限制，再经过 redactL1。截图仅展示路径，不自动读取原截图。现有建稿/生成/检查/填写/record/contract接口无删除和改名；契约仍 submit:false、finalPublishPlatforms:[]。
+
+### X 首次启动故障的单次恢复
+
+先核对实际原帖。若首个发布操作在进入编辑器前结束，且工作台明确记录 Chrome 进程提前退出，可向原稿发送 `type:fill`、`platform:x`、`mode:publish`，并带原账户、原稿 ID 和 `retryFailedAt`。它必须是首次失败回执中的 `finishedAt`。原记录已有操作、平台证据或状态不符时拒绝恢复。成功接受请求后会在同一准备记录追加第二次操作。
