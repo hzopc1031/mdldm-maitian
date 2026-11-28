@@ -47,6 +47,10 @@ try {
   if(@(Compare-Object @($dbState.ids) @($preparations.records|ForEach-Object{$_.id})).Count){throw 'The running service and expected database do not match.'}
 }
 $old=Get-WorkbenchOwner
+foreach($rel in @('src/x-shared-routes.mjs','src/x-shared-browser.mjs','src/x-accounts.mjs','src/x-draft-editor.mjs','src/l1-browser.mjs','src/l1-x.mjs','src/l1-web.mjs','scripts/x-connect-run.mjs','scripts/l1-age-run.mjs')) {
+  & $node --check (Join-Path $repo $rel)
+  if($LASTEXITCODE -ne 0){throw ('Node syntax validation failed: '+$rel)}
+}
 Assert-WorkbenchIdle
 $facts=[ordered]@{state='checked';restartPerformed=$false;oldPid=$old.ProcessId;oldCreatedAt=$old.CreationDate.ToString('o');entry=$entry;databaseMatched=$true;syntaxChecked=$true;idle=$true}
 if(!$Restart){[pscustomobject]$facts|ConvertTo-Json;return}

@@ -4,6 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { visibleXIdentity } from './l1-x-dom.mjs';
 import {home} from './l1-config.mjs';
+import {matchesSharedXRoute} from './x-shared-routes.mjs';
 
 const port = 9336;
 const compose = 'https://x.com/compose/post';
@@ -12,6 +13,7 @@ const humanDelay = () => delay(1000 + Math.floor(Math.random() * 4000));
 const fileSelector = 'input[type="file"][data-testid="fileInput"]';
 
 export function isDedicatedXProfile(value, browserPort=9336) {
+  if(matchesSharedXRoute(value,browserPort))return true;
   if(typeof value==='string'&&Number.isInteger(browserPort)&&browserPort>=9410&&browserPort<9500){
     const id=path.basename(value).match(/^chrome-profile-l1-(x-[a-f0-9]{24})$/)?.[1];
     return !!id&&path.resolve(value)===path.resolve(home,'chrome-profile-l1-'+id);
@@ -21,7 +23,8 @@ export function isDedicatedXProfile(value, browserPort=9336) {
     /[\\/]agent-publish[\\/]x[\\/]chrome-profile$/i.test(path.normalize(value));
 }
 
-export async function queryDedicatedXBrowserOwner(expectedProfile) {
+export async function queryDedicatedXBrowserOwner(expectedProfile,browserPort=9336) {
+  if(!isDedicatedXProfile(expectedProfile,browserPort))throw Error('X专用浏览器路由未登记');
   if (process.platform !== 'win32') throw new Error('X 文图填写需要 Windows 专用 Chrome');
   const powershell = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
   const getOwner = [
@@ -29,7 +32,7 @@ export async function queryDedicatedXBrowserOwner(expectedProfile) {
     '[Console]::OutputEncoding = [Text.Encoding]::UTF8',
     'try {',
     'Import-Module NetTCPIP -ErrorAction Stop',
-    '$s = @(Get-NetTCPConnection -State Listen -LocalPort 9336)',
+    '$s = @(Get-NetTCPConnection -State Listen -LocalPort '+browserPort+')',
     "if ($s.Count -ne 1 -or $s[0].LocalAddress -ne '127.0.0.1') { throw 'listener' }",
     "$p = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $s[0].OwningProcess)",
     `$m = [regex]::Matches($p.CommandLine, '--user-data-dir=(?:"([^"]+)"|([^ ]+))')`,
@@ -56,21 +59,21 @@ export async function queryDedicatedXBrowserOwner(expectedProfile) {
         detail = [safe, ...codes].filter(Boolean).join(' / ');
       }
     } catch { /* Child diagnostics may be unavailable if PowerShell could not start. */ }
-    throw new Error(`X 专用 Chrome 9336 的进程归属检查未通过（${detail}）`);
+    throw new Error(`X 专用 Chrome ${browserPort} 的进程归属检查未通过（${detail}）`);
   }
-  if (!Number.isInteger(owner?.pid) || !isDedicatedXProfile(owner.profile) ||
+  if (!Number.isInteger(owner?.pid) || !isDedicatedXProfile(owner.profile,browserPort) ||
     path.resolve(owner.profile).toLowerCase() !== path.resolve(expectedProfile).toLowerCase()) {
     throw new Error('X 专用 Chrome profile 与配置不匹配');
   }
   return owner;
 }
 
-async function connectDedicatedBrowser(expectedProfile) {
-  const owner = await queryDedicatedXBrowserOwner(expectedProfile);
-  const response = await fetch(`http://127.0.0.1:${port}/json/version`, { redirect: 'error', signal: AbortSignal.timeout(5000) });
+export async function connectDedicatedBrowser(expectedProfile,browserPort=9336) {
+  const owner = await queryDedicatedXBrowserOwner(expectedProfile,browserPort);
+  const response = await fetch(`http://127.0.0.1:${browserPort}/json/version`, { redirect: 'error', signal: AbortSignal.timeout(5000) });
   if (!response.ok) throw new Error('X 专用 Chrome 调试入口不可用');
   const version = await response.json();
-  if (!/^ws:\/\/127\.0\.0\.1:9336\/devtools\/browser\/[A-Za-z0-9-]+$/.test(version.webSocketDebuggerUrl)) {
+  if (!new RegExp(`^ws://127\\.0\\.0\\.1:${browserPort}/devtools/browser/[A-Za-z0-9-]+$`).test(version.webSocketDebuggerUrl)) {
     throw new Error('X 专用 Chrome 调试地址未核实');
   }
   const ws = new WebSocket(version.webSocketDebuggerUrl);

@@ -24,6 +24,7 @@ export async function assertXAccount(page, account, wait = pause) {
 }
 
 export async function loginX(config, { waitLogin = false, manualLogin=false, withBrowser=withL1Browser, bind=bindConfiguredX } = {}) {
+  if(config._sharedXRoute){reportL1Progress('checking_login');await withBrowser(config,async page=>{await assertXAccount(page,l1Account(config,'x'));},'x');reportL1Progress('identity_confirmed');console.log('已确认原专用Chrome账号；窗口保留');return;}
   if(manualLogin){
     const {nativeLoginX}=await import('./x-native-login.mjs');const handle=await nativeLoginX(config);bind(config,handle);reportL1Progress('identity_confirmed');console.log(`X原生登录已核验：@${handle}`);return;
   }

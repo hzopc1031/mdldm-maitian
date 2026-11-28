@@ -14,6 +14,7 @@ const progressMessages = {
   waiting_login: '请在电脑上的专用窗口完成登录，工作台会自动确认账号',
   checking_login: '正在确认专用窗口中的账号，请暂时不要关闭窗口',
   login_required: '当前未登录，请在专用窗口完成登录；确认成功后窗口会自动关闭',
+  login_expired:'专用Chrome未通过当前账号核验，请在原窗口手动登录后重新检查',
   identity_confirmed: '账号已确认，正在结束本次登录',
   collecting: '正在读取平台可见数据，完成后生成本地日报',
   discovering: '正在按指定日期查找作品', reading_posts:'正在逐篇读取作品数据', saving:'正在核对账号并保存数据',
@@ -25,12 +26,13 @@ const progressMessages = {
 };
 export function planL1Action(action) {
   if (!action || typeof action !== 'object' || Array.isArray(action) ||
-      !['login', 'collect', 'status', 'doctor', 'sync', 'show-login', 'cancel-login','confirm-login'].includes(action.type) || !L1_PLATFORMS.includes(action.platform)) {
+      !['login', 'connect', 'collect', 'status', 'doctor', 'sync', 'show-login', 'cancel-login','confirm-login'].includes(action.type) || !L1_PLATFORMS.includes(action.platform)) {
     throw new Error('请选择 L1 平台和登录 / 采集 / 状态操作');
   }
-  const keys = action.type === 'collect' ? ['type', 'platform', 'date'] : action.type === 'sync' ? ['type', 'platform', 'id','preparationId','date'] : ['type', 'platform'];
+  const keys = action.type==='connect'?['type','platform','routeKey']:action.type === 'collect' ? ['type', 'platform', 'date'] : action.type === 'sync' ? ['type', 'platform', 'id','preparationId','date'] : ['type', 'platform'];
   if(action.accountId!==undefined){if(action.platform!=='x')throw Error('账户ID仅支持X');accountId(action.accountId);keys.push('accountId');}
   if (Object.keys(action).some(key => !keys.includes(key))) throw new Error('操作包含不支持的参数');
+  if(action.type==='connect'){if(action.platform!=='x'||! /^[a-z0-9_-]{1,60}$/i.test(action.routeKey||''))throw Error('请选择已登记的X账户入口');return ['--route-key',action.routeKey];}
   if(action.type==='confirm-login'&&action.platform!=='x')throw Error('仅X原生登录支持手动确认');
   if (['status', 'show-login', 'cancel-login','confirm-login'].includes(action.type)) return null;
   if (action.type === 'sync') {
@@ -57,13 +59,13 @@ export function redactL1(value, secrets = []) {
     .replace(/\b(?:[\w.-]*(?:token|secret|password|cookie)[\w.-]*|(?:web\.)?key)\b["']?\s*[:=]\s*["']?[^\s,;"'}]+/gi, '[凭据已隐藏]');
 }
 
-export function launchL1(action, { root, env = process.env, spawnChild = spawn, save = () => {}, secrets = [] }) {
+export function launchL1(action, { root, env = process.env, spawnChild = spawn, save = () => {}, secrets = [],nativeLogin=true }) {
   const argv = action.type==='age' ? [JSON.stringify(action.plan)] : planL1Action(action);
   if (!argv) throw new Error('状态读取不应启动子进程');
   const rec = { type: action.type, platform: action.platform,
     ...(action.accountId?{accountId:action.accountId}:{}),
-    label: `${({ login: '登录', collect: '更新数据', doctor: '检查账号', sync: '按作品取链接', age:'同龄采样' })[action.type]} · ${action.platform}`,
-    startedAt: new Date().toISOString(), done: false, ok: null, tail: '',...(action.type==='login'&&action.platform==='x'?{nativeLogin:true}:{}),
+    label: `${({ login: '登录', connect:'接入账户', collect: '更新数据', doctor: '检查账号', sync: '按作品取链接', age:'同龄采样' })[action.type]} · ${action.platform}`,
+    startedAt: new Date().toISOString(), done: false, ok: null, tail: '',...(action.type==='login'&&action.platform==='x'?{nativeLogin}:{}),
     progress: { stage: 'starting', message: progressMessages.starting } };
   if (action.type==='collect') { rec.date=argv.at(-1); rec.until=rec.startedAt; argv.push('--until', rec.until); }
   if(action.accountId)argv.push('--account-id',action.accountId);
@@ -80,7 +82,7 @@ export function launchL1(action, { root, env = process.env, spawnChild = spawn, 
   };
   try {
     save({ ...rec });
-    const script=action.type==='age' ? 'l1-age-run.mjs' : ['doctor','sync'].includes(action.type) ? 'l1-inspect.mjs' : 'l1-run.mjs';
+    const script=action.type==='connect'?'x-connect-run.mjs':action.type==='age' ? 'l1-age-run.mjs' : ['doctor','sync'].includes(action.type) ? 'l1-inspect.mjs' : 'l1-run.mjs';
     const child = spawnChild(process.execPath, [path.join(root, 'scripts', script), ...argv],
       { cwd: root, env: { ...env, HUB_NO_WEB: '1' }, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
     activeChildren.set(rec, child);
@@ -91,7 +93,7 @@ export function launchL1(action, { root, env = process.env, spawnChild = spawn, 
       if (finished || message?.type !== 'l1:progress' || !Object.hasOwn(progressMessages, message.stage)) return;
       if(rec.nativeLogin&&rec.progress?.stage==='checking_login'&&['starting','browser_ready'].includes(message.stage))return;
       rec.progress = { ...(rec.progress?.deadline?{deadline:rec.progress.deadline}:{}), stage: message.stage, message: progressMessages[message.stage], at: new Date().toISOString() };
-      if (message.stage === 'login_required') rec.loginState = 'logged_out';
+      if (['login_required','login_expired'].includes(message.stage)) rec.loginState = 'logged_out';
       if (message.stage === 'checking_login' && rec.loginState === 'logged_out') delete rec.loginState;
       if (message.stage === 'identity_confirmed') rec.loginState = 'logged_in';
       if (message.stage==='discovering' && Number.isSafeInteger(message.round) && message.round>0 && message.round<=120) rec.progress.message += `（第 ${message.round} 轮）`;

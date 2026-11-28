@@ -17,4 +17,5 @@ assert.ok(saveXLoginNotice(db,'x-aaaaaaaaaaaaaaaaaaaaaaaa',record.loginNotice));
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const scope=vm.createContext({esc,when:t=>t,document:{addEventListener(){}}});vm.runInContext(fs.readFileSync(new URL('../src/web/x-accounts-ui.js',import.meta.url),'utf8'),scope);
 const html=scope.xLoginNoticeHTML({...record.loginNotice,message:'<script>not executable</script>'},record,'logged_out');assert.match(html,/role="alert"/);assert.ok(!html.includes('<script>'));assert.match(scope.xLoginNoticeHTML(record.loginNotice,{startedAt:'later'},'logged_out'),/此前登录/);
+const restored=scope.xLoginNoticeHTML(record.loginNotice,record,'logged_in');assert.match(restored,/<details/);assert.match(restored,/已恢复登录/);assert.doesNotMatch(restored,/role="alert"| open/);assert.match(restored,/抱歉，目前不允许你登录/);
 console.log('LOGIN NOTICE PASS: sanitized IPC, account persistence, original/historical labels and escaped visible alert; no debugger hooks remain.');

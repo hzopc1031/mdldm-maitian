@@ -14,6 +14,7 @@ import {createPostService} from './publish-posts.mjs';
 import {createCommentService} from './comment-service.mjs';
 import {executeXComment,verifyXComment} from './x-comment-executor.mjs';
 import {loginNoticeKey,saveXLoginNotice} from './x-login-notice.mjs';
+import {registeredXRoutes} from './x-shared-routes.mjs';
 import {createCommentsHttp} from './comments-http.mjs';
 import {readPrepStatus} from './prep-status.mjs';
 import {platformRules} from './platform-rules.mjs';
@@ -154,7 +155,7 @@ export function l1Status(xAccountId='default') {
     return [platform, { account, identity, loginStatus, selected:selectedPlatforms(db).includes(platform),...(platform==='x'?{accountId:xAccountId}:{}),
       port: platform==='x'?(scoped._xAccountRoute?.port??L1_PORTS.x):L1_PORTS[platform], profile,
       state: active ? 'running' : 'idle', last:lastAction && {...lastAction,...(collection?{collection}:{})},...(platform==='x'?{loginNotice}:{}),
-      login: '点击登录后，在电脑专用窗口完成操作；系统自动确认账号并关闭本次窗口' }];
+      login: platform==='x'?(scoped._sharedXRoute?'复用已接入的专用Chrome，只读核验当前账号，不关闭原窗口':'在专用Chrome完成登录后关闭窗口，再点确认登录'):'点击登录后，在电脑专用窗口完成操作；系统自动确认账号并关闭本次窗口' }];
   }));
 }
 
@@ -173,7 +174,7 @@ export function overviewData(xAccountId='default') {
   const visibleIds=new Set(visible.filter(e=>e.tasks.some(t=>t.platform==='x')).map(e=>e.id));
   const at = e => Date.parse(e.publishedAt || e.observedAt || e.createdAt) || 0;
   return {
-    commentBusy:comments.busy(),xAccountId,xAccounts:listXAccounts(db,config).map(a=>({...a,status:l1Status(a.id).x,summary:a.handle?accountSummary(db,'x',a.handle):null})),
+    commentBusy:comments.busy(),xAccountId,xLocalAccounts:registeredXRoutes().filter(r=>r.handle).map(({key,label,handle})=>({key,label,handle})),xAccounts:listXAccounts(db,config).map(a=>({...a,status:l1Status(a.id).x,summary:a.handle?accountSummary(db,'x',a.handle):null})),
     platforms:PLATFORM_CATALOG.map(p=>({...p,selected:selectedPlatforms(db).includes(p.id)})),
     accountSummaries: configuredSummaries(db, scoped, l1Account),
     episodes: visible.sort((a, b) => at(b) - at(a) || a.id.localeCompare(b.id)),
@@ -530,17 +531,17 @@ export async function handle(req, res) {
       if (actions.some(x => !x.done) || prep.busy()||comments.busy()) return send(res, 409, { error: '上一个 L1 操作还在跑，等它结束' });
       const previousIdentity = l1Status(xId)[a.platform].identity;
       if (previousIdentity) db.prepare('INSERT OR REPLACE INTO meta (key,value) VALUES (?,?)').run(`l1:web:identity:${key}`, JSON.stringify(previousIdentity));
-      const rec = launchL1(a, { root: ROOT, secrets: [W.key, W.widgetToken],
+      const rec = launchL1(a, { root: ROOT, secrets: [W.key, W.widgetToken],nativeLogin:a.platform!=='x'||!xAccountConfig(config,xId,db)._sharedXRoute,
         save: record => {
           db.prepare('INSERT OR REPLACE INTO meta (key,value) VALUES (?,?)').run(`l1:web:${key}`, JSON.stringify(record));
           if(a.platform==='x'&&record.loginNotice)saveXLoginNotice(db,xId,record.loginNotice);
-          const confirmed = record.loginState==='logged_in' && record.progress?.stage==='identity_confirmed' || record.done && record.ok && ['login','doctor','collect'].includes(record.type);
+          const confirmed = record.loginState==='logged_in' && record.progress?.stage==='identity_confirmed' || record.done && record.ok && ['login','connect','doctor','collect'].includes(record.type);
           if (confirmed || record.loginState==='logged_out') {
             const { account, profile } = l1Status(xId)[a.platform];
             const current=l1Status(xId)[a.platform].identity;
             const checkedAt=record.progress?.at || record.endedAt || record.startedAt;
             db.prepare('INSERT OR REPLACE INTO meta (key,value) VALUES (?,?)').run(`l1:web:identity:${key}`, JSON.stringify({ ...(current || {}), account, profile, status:confirmed?'logged_in':'logged_out', checkedAt, ...(confirmed?{confirmedAt:record.endedAt || checkedAt}:{}) }));
-            if (record.done && record.ok && ['login','doctor'].includes(record.type)) choosePlatform(db,a.platform,true);
+            if (record.done && record.ok && ['login','connect','doctor'].includes(record.type)) choosePlatform(db,a.platform,true);
           }
         } });
       actions.push(rec);

@@ -14,7 +14,7 @@ const mismatch=message=>{throw Error(message);};
 const sameProfile=(a,b)=>typeof a==='string'&&typeof b==='string'&&path.resolve(a).toLowerCase()===path.resolve(b).toLowerCase();
 export async function withSharedCommentPage(task,{profile,port},fn,driver){
  const routeError=message=>{throw Object.assign(Error(message),{code:'X_BROWSER_ROUTE_MISMATCH'});};
- if(port!==9336||!isDedicatedXProfile(profile,port))routeError('原X账户专用浏览器目录或端口不符');
+ if(!isDedicatedXProfile(profile,port))routeError('X账户专用浏览器目录或端口不符');
  const routes=Object.values(driver.listAccounts().accounts).filter(r=>r.port===port&&sameProfile(r.profile,profile)&&r.expectedHandle?.toLowerCase()===task.account.toLowerCase());
  if(routes.length!==1)routeError('工作台与本地x-publish的公开账号路由不一致，未启动浏览器');
  const route=routes[0];
@@ -57,7 +57,7 @@ export function verifyCommentContext(view,task,replyUrl){
 export async function withCommentPage(task,{config,db},fn){
  const scoped=xAccountConfig(config,task.accountId,db);
  if(l1Account(scoped,'x').toLowerCase()!==task.account.toLowerCase())throw Error('任务账户已变化');
- if(scoped._xAccountRoute){
+ if(scoped._xAccountRoute&&!scoped._sharedXRoute){
   const {withL1Browser}=await import('./l1-browser.mjs');
   return withL1Browser(scoped,async(_,connection)=>{
    const run=async callback=>{
@@ -77,7 +77,7 @@ export async function withCommentPage(task,{config,db},fn){
   },'x');
  }
  const settings=scoped.publishPrep?.x,profile=settings?.browserProfile,port=settings?.browserPort??9336;
- if(port!==9336||!isDedicatedXProfile(profile,port)||settings?.browserExecution!==true)throw Error('原X账户专用执行浏览器未配置');
+ if(!isDedicatedXProfile(profile,port)||settings?.browserExecution!==true)throw Error('X账户专用执行浏览器未配置');
  const root=process.env.MAITIAN_LOCAL_SKILLS||path.join(os.homedir(),'.dsh','skills');
  const cdp=await import(pathToFileURL(path.join(root,'x-publish/scripts/lib/cdp.mjs')).href);
  const {listAccounts}=await import(pathToFileURL(path.join(root,'x-publish/scripts/lib/accounts.mjs')).href);

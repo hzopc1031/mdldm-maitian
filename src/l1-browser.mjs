@@ -20,6 +20,7 @@ export function browserProxyArgs(config, platform, env=process.env) {
 }
 export function browserSettings(config, platform = 'xhs') {
   if (!PLATFORM_IDS.includes(platform)) throw new Error('未知 L1 浏览器平台');
+  if(platform==='x'&&config._sharedXRoute)return {profile:config._sharedXRoute.profile,port:config._sharedXRoute.port,shared:true};
   const settings = config.l1?.[platform] || {};
   // X 绝不继承旧全局的 9340/profile；小红书保留旧配置兼容。
   const route=platform==='x'?config._xAccountRoute:null;
@@ -49,6 +50,7 @@ async function assertFree(port) {
   });
 }
 export async function withL1Browser(config, fn, platform = 'xhs') {
+  if(platform==='x'&&config._sharedXRoute){const {withSharedXBrowser}=await import('./x-shared-browser.mjs');return withSharedXBrowser(config._sharedXRoute,fn);}
   const { profile, port, binary } = browserSettings(config, platform);
   await assertFree(port);
   fs.mkdirSync(profile, { recursive: true });

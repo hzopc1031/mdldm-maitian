@@ -8,7 +8,7 @@ import http from 'node:http';
 import {once,EventEmitter} from 'node:events';
 import {registerHooks} from 'node:module';
 import {spawn} from 'node:child_process';
-const supportedTests = ['unauth','invalid','home','traffic','system','prepare','prepare-flow','enabled-system','columns','columns-resize','x-accounts','x-publish-accounts','x-login-notice','x-native-login','comments'];
+const supportedTests = ['unauth','invalid','home','traffic','system','prepare','prepare-flow','enabled-system','columns','columns-resize','x-accounts','x-publish-accounts','x-login-notice','x-native-login','x-shared-accounts','comments'];
 const tests = process.argv.length > 2 ? process.argv.slice(2) : supportedTests;
 if (tests.some(test => !supportedTests.includes(test))) throw new Error('Unknown browser acceptance scenario');
 const output=path.resolve(process.env.MAITIAN_QA_OUT || '_local-headless-accept');
@@ -32,9 +32,24 @@ saveObservation({platform:'x',account:'PeanutPair',captured_at:new Date().toISOS
 const oldObservation=new Date(Date.now()-2*864e5).toISOString();
 saveObservation({platform:'xhs',account:'TwoPeanuts',captured_at:oldObservation,source:'isolated-test',example:true,
   posts:[{id:'stale-fixture',text:'旧观测（假数据）',created_at:oldObservation,views:12}]});
-let nativeFixture={open:true,launches:0,confirms:0,cancels:0};
-if(tests.includes('x-native-login')){
+let nativeFixture={open:true,launches:0,confirms:0,cancels:0},sharedAttempts=0,sharedSlot;
+if(tests.includes('x-shared-accounts')){
+ process.env.MAITIAN_LOCAL_SKILLS=path.join(folder,'skills');process.env.PUBLISH_SKILL_DATA=path.join(folder,'shared');
+ const file=path.join(folder,'skills/x-publish/accounts.json');fs.mkdirSync(path.dirname(file),{recursive:true});
+ fs.writeFileSync(file,JSON.stringify({accounts:{everyday:{label:'日常账户（隔离样本）',dataDir:'everyday',port:9337,expectedHandle:'LifeFixture'}}}));
+}
+if(tests.includes('x-native-login')||tests.includes('x-shared-accounts')){
  globalThis.__maitianQaSpawn=(_binary,args)=>{
+  if(args.includes('--route-key')){
+   if(args[0]!==path.resolve('scripts/x-connect-run.mjs')||args.at(-1)!==sharedSlot||args[2]!=='everyday')throw Error('Unexpected shared fixture route');
+   const child=new EventEmitter();child.stdout=new EventEmitter();child.stderr=new EventEmitter();child.connected=true;
+   setImmediate(async()=>{
+    child.emit('message',{type:'l1:progress',stage:'checking_login'});sharedAttempts++;
+    if(sharedAttempts===1){child.emit('message',{type:'l1:progress',stage:'login_expired'});child.stderr.emit('data','共享Chrome当前账号不符，未接入');child.emit('close',1);return;}
+    const {connectXAccount}=await import('../src/x-accounts.mjs');connectXAccount(db,config,sharedSlot,'everyday','LifeFixture');
+    child.emit('message',{type:'l1:progress',stage:'identity_confirmed'});child.emit('close',0);
+   });return child;
+  }
   if(!args.includes('--manual-login')||!args.includes('--login-x'))throw Error('Unexpected fixture execution');
   const child=new EventEmitter();child.stdout=new EventEmitter();child.stderr=new EventEmitter();child.connected=true;
   nativeFixture.open=true;nativeFixture.launches++;
@@ -74,9 +89,26 @@ function browserChecks(test, image) {
       if(login) {login.value='isolated-render-fixture';document.querySelector('form').requestSubmit();return;}
       await wait(()=>test==='home'||test==='x-accounts'&&location.pathname==='/'?!!document.querySelector('.hero'):!!document.querySelector('.h1'));
       check(!document.body.innerText.includes('出错了：'),'no render error');
-      const expected=test==='home'||test==='x-accounts'&&sessionStorage.getItem('qa-account-home')?'/':test==='traffic'?'/p#/traffic':test==='comments'?'/p#/comments':test.endsWith('system')||test==='x-accounts'||test==='x-login-notice'||test==='x-native-login'?'/p#/system':'/p#/prepare';
+      const expected=test==='home'||test==='x-accounts'&&sessionStorage.getItem('qa-account-home')?'/':test==='traffic'?'/p#/traffic':test==='comments'?'/p#/comments':test.endsWith('system')||test==='x-accounts'||test==='x-login-notice'||test==='x-native-login'||test==='x-shared-accounts'?'/p#/system':'/p#/prepare';
       check(location.pathname+location.hash===expected,'POST preserved route');
       if(!sessionStorage.getItem('qa-reloaded')){sessionStorage.setItem('qa-reloaded','1');location.reload();return;}
+      if(test==='x-shared-accounts'){
+        const card=()=>[...document.querySelectorAll('[data-x-account]')].find(c=>c.dataset.xAccount!=='default');
+        if(!sessionStorage.getItem('qa-shared-done')){
+          await wait(()=>!!card()?.querySelector('[data-x-connect]'));
+          const submit=()=>{const f=card().querySelector('[data-x-connect]');check(!f.checkValidity(),'explicit route choice required');f.elements.namedItem('routeKey').value='everyday';f.requestSubmit();};
+          submit();await wait(()=>!!card().querySelector('details'));check(card().textContent.includes('账号不符'),'wrong identity failure visible');
+          check(card().innerText.includes('尚未登录绑定'),'failed check never binds');
+          submit();await wait(()=>card().innerText.includes('@LifeFixture')&&!card().querySelector('[data-x-connect]'));
+          check(card().innerText.includes('已接入现有专用Chrome')&&card().innerText.includes('检查登录'),'single shared account workflow');
+          check(![...card().querySelectorAll('button')].some(b=>b.textContent==='确认登录'),'no close-and-confirm requirement for shared account');
+          const contract=await (await fetch('/api/prep/contract')).json();check(contract.xPublishAccounts.some(a=>a.handle==='LifeFixture'),'verified account selectable for publication and comments');
+          sessionStorage.setItem('qa-shared-id',card().dataset.xAccount);sessionStorage.setItem('qa-shared-done','1');location.reload();return;
+        }
+        check(card().dataset.xAccount===sessionStorage.getItem('qa-shared-id'),'stable workbench ID');check(card().innerText.includes('@LifeFixture')&&card().innerText.includes('已登录'),'shared binding and identity persist across refresh');
+        check(document.querySelectorAll('[data-x-account]').length===2,'no duplicate account created');check(!sessionStorage.getItem('qa-error'),'no uncaught UI exceptions');
+        await finish(true,'接入已有账户：必选、错号拒绝、重试核验绑定、统一入口、已登录可选、原ID/刷新保持；执行器mock');return;
+      }
       if(test==='x-native-login'){
         const card=()=>document.querySelector('[data-x-account="default"]');
         const button=type=>[...card().querySelectorAll('[data-act]')].find(b=>JSON.parse(b.dataset.act).type===type);
@@ -301,7 +333,7 @@ const server=http.createServer(async(req,res)=>{
     try {const value=JSON.parse(body); report={ok:value.ok===true,detail:String(value.detail).slice(0,300),viewport:value.viewport};}catch{report={ok:false,detail:'invalid QA report'};}
     res.end('ok');return;
   }
-  if((req.url.startsWith('/api/action')&&current!=='x-native-login') || (req.method==='POST' && req.url!=='/auth' && req.url!=='/api/prep' && !(current==='x-native-login'&&req.url==='/api/action') && !(current==='comments'&&req.url==='/api/comments') && !(current==='x-publish-accounts'&&req.url==='/api/prep/posts') && !(current==='x-accounts'&&req.url==='/api/l1/x-accounts') && !(current.startsWith('columns')&&req.url==='/api/prep/columns'))) {
+  if((req.url.startsWith('/api/action')&&!['x-native-login','x-shared-accounts'].includes(current)) || (req.method==='POST' && req.url!=='/auth' && req.url!=='/api/prep' && !(['x-native-login','x-shared-accounts'].includes(current)&&req.url==='/api/action') && !(current==='comments'&&req.url==='/api/comments') && !(current==='x-publish-accounts'&&req.url==='/api/prep/posts') && !(current==='x-accounts'&&req.url==='/api/l1/x-accounts') && !(current.startsWith('columns')&&req.url==='/api/prep/columns'))) {
     violations.push('unexpected mutation');res.writeHead(403);res.end();return;
   }
   if(current==='comments'&&req.url==='/api/comments'&&req.method==='POST'){let raw='';for await(const chunk of req)raw+=chunk;const a=JSON.parse(raw);if(a.type!=='cancel'){violations.push('unexpected comment execution');res.writeHead(403);res.end();return;}commentWrites++;req=Object.assign(Object.create(req),{[Symbol.asyncIterator]:async function*(){yield Buffer.from(raw);}});}
@@ -344,6 +376,7 @@ try {
   if(!binary)throw new Error('Chrome not found');
   for(const test of tests) {
     current=test;report=null;columnWrites=0;accountWrites=0;publishWrites=0;commentWrites=0;
+    if(test==='x-shared-accounts'){const {createXAccount}=await import('../src/x-accounts.mjs');sharedSlot=createXAccount(db,{label:'生活账户（隔离样本）'}).id;}
     config.publishPrep.browserExecution=test==='enabled-system';
     if(test==='x-login-notice'){
       const {createXAccount}=await import('../src/x-accounts.mjs');createXAccount(db,{label:'另一账户（无提示）'});
@@ -375,7 +408,7 @@ try {
       insert.run('legacy-wechat-fixture',JSON.stringify({id:'legacy-wechat-fixture',platform:'wechat',title:'旧草稿回执（假数据）',state:'unknown',kind:'execute',evidence:{submitted:null,savedAsDraft:false}}));
       insert.run('project-x-fixture',JSON.stringify({id:'project-x-fixture',platform:'x',title:'已发布回执（假数据）',state:'published',source:{project:'AI 精选项目',column:'每日 AI 精选',category:'AI 工具',runId:'fixture-run'},publishedAt:'2026-11-21T01:00:05Z',url:'https://x.com/PeanutPair/status/456',publication:{postId:'456'}}));
     }
-    const target=test==='home'?'/':test==='traffic'?'/p#/traffic':test==='comments'?'/p#/comments':test==='unauth'||test.endsWith('system')||test==='x-accounts'||test==='x-login-notice'||test==='x-native-login'?'/p#/system':'/p#/prepare';
+    const target=test==='home'?'/':test==='traffic'?'/p#/traffic':test==='comments'?'/p#/comments':test==='unauth'||test.endsWith('system')||test==='x-accounts'||test==='x-login-notice'||test==='x-native-login'||test==='x-shared-accounts'?'/p#/system':'/p#/prepare';
     const shot=path.join(output,test+'.png');
     const child=spawn(binary,['--headless=new','--incognito','--no-first-run','--no-default-browser-check','--disable-extensions','--disable-background-networking',
       `--window-size=${width},1800`,'--user-data-dir='+path.join(folder,'profile-'+test),'--screenshot='+shot,'--dump-dom','--timeout=18000',
