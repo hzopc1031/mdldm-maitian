@@ -1,6 +1,8 @@
 ## 2026-11-29 小红书审核详情
 
-Codex 在独立工作树 `codex/xhs-moderation-detail` 增加 `verify` 与创作数据刷新时的审核详情回读。实查创作中心显示原因、文本摘录及部分违规图片，图片缩略图没有原图序号时保留未知。改动限于读取、记录及交接。
+Codex 在独立工作树 `codex/xhs-moderation-detail` 增加 `verify` 与创作数据刷新时的审核详情回读。18787 由 PID 76231 切至 80979，备份和 26 张表核对见同级证据 `evidence/xhs-moderation-detail-20261129/deploy.log`。
+
+00:41–00:42 用原午间稿实测两条正式入口均写入 `moderationDetail`，正文摘录与固化原稿唯一匹配。数据刷新共取得四条退审详情。创作中心只给图片缩略图时保留空图序。Gemini 日报脚本的缓存读回也已实测包含该字段。见同级证据 `live-http.log` 和 [Drive 手册](https://docs.google.com/document/d/1WRz8wnqzJj5MkX4Djr7hMuiki3XgHfrucm8WsxuTszU/edit)。
 
 ## 2026-11-28 小红书释放未提交预览
 
