@@ -185,7 +185,7 @@ export function createXhsPublishing({ db, home, root, settings, browserRun }) {
     if (!legacyRecord) assert(input.digest && input.digest === record.digest, '请使用检查通过的原稿摘要');
     if (input.action === 'preview' || input.action === 'submit') {
       scheduledTime(record.scheduledFor);
-      assert(!old.some(row => row.scheduledFor === record.scheduledFor && row.state !== 'review_rejected') &&
+      assert(!old.some(row => row.scheduledFor === record.scheduledFor && !['review_rejected', 'withdrawn'].includes(row.state)) &&
         !records().some(row => row.id !== id && row.scheduledFor === record.scheduledFor &&
           (row.running === 'submit' || ['editor_verified', 'scheduled', 'creator_published', 'published', 'submitted_unconfirmed'].includes(row.state))),
       '同账号的这档已有稿件或提交回执，请先核对原记录', 409);
@@ -198,6 +198,7 @@ export function createXhsPublishing({ db, home, root, settings, browserRun }) {
         input.authorizationRef.length <= 240 && !/[\x00-\x1f\x7f]/.test(input.authorizationRef), '请提供本篇、账号和时间的用户授权引用');
     }
     if (input.action === 'verify') {
+      if (record.state === 'withdrawn') return record;
       assert(fs.existsSync(attemptFile), '没有可供核对的原始提交文件', 409);
       if (record.state === 'published' && record.url && record.publishedAt) return record;
     }
@@ -242,7 +243,7 @@ export function createXhsPublishing({ db, home, root, settings, browserRun }) {
 
 const labels = {
   checked: '本地检查通过', editor_verified: '编辑器已核对待提交', scheduled: '平台已定时',
-  submitted_unconfirmed: '提交结果待核对', review_rejected: '审核未通过',
+  submitted_unconfirmed: '提交结果待核对', review_rejected: '审核未通过', withdrawn: '已撤回',
   creator_published: '后台已发布，公开页待核对', published: '已发布',
 };
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({

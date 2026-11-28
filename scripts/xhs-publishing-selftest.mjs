@@ -89,7 +89,17 @@ try {
   assert.equal(get(id).state, 'published');
   assert.deepEqual(calls, ['preview', 'submit', 'verify']);
   assert.match(xhsPublishingPage(service.read()), /既有模拟稿/);
-  console.log('XHS WORKBENCH PASS: frozen media, legacy slot, authorization, no re-submit and same-ID reconciliation. Browser mocked.');
+  db.prepare('INSERT INTO xhs_publishing (id, record) VALUES (?, ?)').run('legacy:fixture-legacy',
+    JSON.stringify({ source: 'legacy', state: 'withdrawn', evidence: 'creator-manager-delete' }));
+  assert.equal(get('fixture-legacy').state, 'withdrawn');
+  assert.equal((await service.start({ action: 'verify', id: 'fixture-legacy', actor })).state, 'withdrawn');
+  assert.deepEqual(calls, ['preview', 'submit', 'verify']);
+  const released = get('duplicate-slot');
+  await service.start({ action: 'preview', id: released.id, digest: released.digest, actor });
+  await waitDone();
+  assert.equal(get(released.id).state, 'editor_verified');
+  assert.match(xhsPublishingPage(service.read()), /已撤回/);
+  console.log('XHS WORKBENCH PASS: frozen media, legacy slot, withdrawal, authorization, no re-submit and same-ID reconciliation. Browser mocked.');
 } finally {
   db.close();
   fs.rmSync(home, { recursive: true, force: true });
