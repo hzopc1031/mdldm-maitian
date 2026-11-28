@@ -32,7 +32,7 @@ export function linkAnalyticsNotes(notes, publishing) {
     if (exact.has(n.noteId)) return { ...n, publishId: direct, linkedBy: direct ? 'noteId' : null };
     const same = noteTotals.get(n.title) === 1 ? titles.get(n.title) : null;
     const at = new Date(same?.publishedAt ?? same?.scheduledFor ?? '');
-    const valid = same && !same.noteId && Number.isFinite(at.getTime()) &&
+    const valid = same && (!same.noteId || !n.noteId) && Number.isFinite(at.getTime()) &&
       new Date(at.getTime() + 28_800_000).toISOString().slice(0,16).replace('T',' ') === n.platformTime;
     return { ...n, publishId: valid ? same.id : null, linkedBy: valid ? 'title-and-minute' : null };
   });
@@ -96,7 +96,7 @@ export function createXhsAnalyticsCache({ workspace, account, getPublished, coll
     return { enabled: true, account, fetchedAt: cached?.fetchedAt ?? null, refreshing: currentRequest !== null, error,
       stale: !cached || Date.now() - Date.parse(cached.fetchedAt) > defaultAgeMs,
       accountMetrics: cached?.accountMetrics ?? null, contentAnalysis: cached?.contentAnalysis ?? null,
-      contentCoverage: cached?.contentCoverage ?? null,
+      contentCoverage: cached?.contentCoverage ?? null, managerCoverage: cached?.managerCoverage ?? null,
       notes: cached ? linkAnalyticsNotes(cached.notes, getPublished()) : [], comments };
   }
   return { read, busy: () => currentRequest !== null };

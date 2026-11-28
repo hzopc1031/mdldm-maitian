@@ -59,7 +59,7 @@ async function run(operation, directory, taskRoot, digest, account, schedule, pr
     const { shim, cdp } = await editor.connectChrome();
     try {
       for (let i = 0; i < 2; i++) {
-        const tab = await shim.chrome.tabs.create({ url: manager, active: false });
+        const tab = await shim.chrome.tabs.create({ url: manager, active: true });
         try {
           const snapshot = await collectManager(cdp, tab.id, account);
           requireThat(!snapshot.rows.some(row => row.id === attempt.noteId), '原笔记仍在创作中心，档期保持占用');

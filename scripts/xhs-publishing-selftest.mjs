@@ -142,6 +142,11 @@ try {
   assert.equal(linkAnalyticsNotes(notes, [{ id, noteId }])[0].linkedBy, 'noteId');
   assert.equal(linkAnalyticsNotes(notes, [{ id, title: '模拟笔记', scheduledFor: '2026-11-27T19:15:00+08:00' }])[0].linkedBy, 'title-and-minute');
   assert.equal(linkAnalyticsNotes(notes, [{ id, title: '模拟笔记', scheduledFor: '2026-11-26T19:15:00+08:00' }])[0].publishId, null);
+  const analysisOnly = joinCreatorNotes([], analysis);
+  assert.equal(analysisOnly[0].noteId, null);
+  assert.equal(analysisOnly[0].impressions, 112);
+  assert.equal(linkAnalyticsNotes(analysisOnly, [{ id, noteId, title: '模拟笔记',
+    scheduledFor: '2026-11-27T19:15:00+08:00' }])[0].linkedBy, 'title-and-minute');
   assert.deepEqual(rankComments([{ text: '第一条', liked: '1' }, { text: '高赞条', liked: '3' }], 'top', 10).items.map(i=>i.text), ['高赞条','第一条']);
   assert.equal(rankComments([{ text: '时间未知', time: null }], 'latest', 10).order, 'page-order');
   let failAnalytics = false;

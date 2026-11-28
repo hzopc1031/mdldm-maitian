@@ -40,7 +40,14 @@ export function readManager(advance) {
   if (advance) {
     const more = [...document.querySelectorAll('body *')].reverse()
       .find(el => !el.children.length && visible(el) && /^(正在加载中[.…]*|加载更多)$/.test(el.innerText?.trim() ?? ''));
-    (more ?? nodes.at(-1))?.scrollIntoView({ block: 'end' });
+    const bottom = more ?? nodes.at(-1);
+    bottom?.scrollIntoView({ block: 'end' });
+    // Some sticky/virtualized dashboard containers keep the sentinel just out of view.
+    for (let box = bottom?.parentElement; box; box = box.parentElement) {
+      if (box.clientHeight && box.scrollHeight > box.clientHeight &&
+          /^(?:auto|scroll)$/.test(getComputedStyle(box).overflowY)) box.scrollTop = box.scrollHeight;
+    }
+    if (document.scrollingElement) document.scrollingElement.scrollTop = document.scrollingElement.scrollHeight;
   }
   const account = document.querySelector('.d-topbar-default .user-info .name-box');
   return { origin: location.origin, path: location.pathname, account: account && visible(account) ? account.innerText.trim() : null,
@@ -55,16 +62,24 @@ export function completeManager(snapshot, account) {
     new Set(snapshot.rows.map(r => r.id)).size === snapshot.total;
 }
 
-export async function collectManager(cdp, tab, account) {
+export async function collectManager(cdp, tab, account, { allowPartial = false } = {}) {
   await waitForCreator(cdp, tab, account, new URL(manager).pathname);
   let out;
   for (let i = 0; i < 35; i++) {
     out = await cdp.evaluate(tab, '(' + readManager.toString() + ')(true)');
-    if (completeManager(out, account)) return out;
+    if (completeManager(out, account)) return { ...out, complete: true };
     if (!out || out.account !== account || out.origin !== creatorOrigin || out.path !== new URL(manager).pathname) {
       throw Error('笔记管理账号或页面已变化');
     }
     await wait(450);
   }
-  throw Error('没有完整、唯一地读到全部笔记 ID');
+  const candidates = out?.rows ?? [];
+  const unique = new Map();
+  for (const row of candidates) {
+    if (/^[a-f0-9]{24}$/i.test(row.id ?? '')) unique.set(row.id, unique.has(row.id) ? null : row);
+  }
+  const rows = [...unique.values()].filter(Boolean);
+  if (allowPartial) return { ...out, rows, complete: false };
+  throw Error('没有完整、唯一地读到全部笔记 ID（已读 ' + candidates.length + '，有效唯一作品 ' +
+    rows.length + '，页面总数 ' + (out?.total ?? '未知') + '）');
 }

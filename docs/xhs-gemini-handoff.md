@@ -41,5 +41,5 @@ curl --fail-with-body -sS "$base/api/xhs/publishing" \
 ## 只读创作数据
 
 - `GET /api/xhs/analytics` 读取最近一次本地缓存。`GET /api/xhs/analytics?refresh=1` 发起一次只读采集，返回 HTTP 202 时用普通 GET 轮询 `refreshing`。采集失败保留上次数据，查看 `error` 和 `fetchedAt`。缓存超过 15 分钟标为 `stale`。
-- `accountMetrics` 提供粉丝总数、总获赞与收藏、近 7 日净增粉和主页访客及页面统计周期。笔记列表按原 `noteId` 关联发布 ID，缺少 ID 时要求唯一的标题和平台时间分钟都一致。曝光、观看、封面 CTR、点赞、评论、收藏、分享、单篇涨粉、人均观看秒数来自创作中心内容分析。CTR 单位是百分数，例如 `7.1` 表示 7.1%。没读到的数字为 `null`。`moderationFlags` 只记录可见的平台提示，空数组表示页面未显示相应提示。`contentCoverage` 给出内容分析表读到的条数和平台总数。
+- `accountMetrics` 提供粉丝总数、总获赞与收藏、近 7 日净增粉和主页访客及页面统计周期。笔记列表按原 `noteId` 关联发布 ID，缺少 ID 时要求唯一的标题和平台时间分钟都一致。曝光、观看、封面 CTR、点赞、评论、收藏、分享、单篇涨粉、人均观看秒数来自创作中心内容分析。CTR 单位是百分数，例如 `7.1` 表示 7.1%。没读到的数字为 `null`。`moderationFlags` 只记录可见的平台提示，空数组表示页面未显示相应提示。`contentCoverage` 给出内容分析表读到的条数和平台总数。`managerCoverage` 单独标记笔记管理读取是否完整。管理列表暂时缺页时，仍可返回内容分析表的指标。缺稳定标识的作品保留 `noteId:null`。
 - `GET /api/xhs/analytics?refresh=1&noteId=作品ID&sort=latest&limit=10` 刷新单篇评论样本，`sort` 可设 `top`，`limit` 可设 10–20。创作中心当前显示评论总数。评论正文采样尝试读取同一作品可见公开页，网页不可访问或控件不匹配时返回 `unavailable`，与创作中心明确为 0 的 `empty` 分开。可用时按已读取的样本排序，排序字段缺失时标为 `page-order`。

@@ -119,24 +119,33 @@ export function joinCreatorNotes(managerRows, analysisRows) {
     const key = timeKey(r);
     tables.set(key, tables.has(key) ? null : r);
   }
-  return managerRows.map(row => {
+  const present = managerRows.map(row => {
     const key = timeKey(row);
     const match = counts.get(key) === 1 ? tables.get(key) : null;
-    const values = match?.values ?? {};
-    const fallback = row.status === '已发布' && row.stats.length === 5
-      ? Object.fromEntries(['views','comments','likes','favorites','shares'].map((name,i) => [name,row.stats[i]])) : {};
-    const stats = Object.fromEntries(Object.entries(columns).map(([name, label]) => {
-      if (name === 'coverCtr') {
-        const match = String(values[label] ?? '').match(/^(\d+(?:\.\d+)?)\s*%$/);
-        return [name, match && Number(match[1]) <= 100 ? Number(match[1]) : null];
-      }
-      if (name === 'avgViewSeconds') return [name, duration(values[label])];
-      return [name, parseVisibleNumber(values[label] ?? fallback[name])];
-    }));
-    return { noteId: row.id, title: row.title ?? null, platformTime: row.time ?? null, status: row.status,
-      moderationFlags: [...new Set([...row.flags, ...(match?.labels ?? []).filter(label => /限流|不予推荐|仅自己可见|减少推荐|查看修改建议/.test(label))])],
-      ...stats, metricSource: match ? 'creator-content-analysis' : Object.keys(fallback).length ? 'creator-note-manager' : null };
-  }).sort((a,b) => (b.platformTime ?? '').localeCompare(a.platformTime ?? ''));
+    return metricNote(row, match);
+  });
+  const analyticsOnly = [...tables.entries()].filter(([key, row]) => row && !counts.has(key)).map(([, match]) =>
+    metricNote({ id: null, title: match.title, time: match.time, status:
+      match.labels.find(label => /^(?:未通过|审核中|定时发布|待发布|草稿)$/.test(label)) ?? '未知',
+      stats: [], flags: [] }, match));
+  return [...present,...analyticsOnly].sort((a,b) => (b.platformTime ?? '').localeCompare(a.platformTime ?? ''));
+}
+
+function metricNote(row, match) {
+  const values = match?.values ?? {};
+  const fallback = row.status === '已发布' && row.stats.length === 5
+    ? Object.fromEntries(['views','comments','likes','favorites','shares'].map((name,i) => [name,row.stats[i]])) : {};
+  const stats = Object.fromEntries(Object.entries(columns).map(([name, label]) => {
+    if (name === 'coverCtr') {
+      const match = String(values[label] ?? '').match(/^(\d+(?:\.\d+)?)\s*%$/);
+      return [name, match && Number(match[1]) <= 100 ? Number(match[1]) : null];
+    }
+    if (name === 'avgViewSeconds') return [name, duration(values[label])];
+    return [name, parseVisibleNumber(values[label] ?? fallback[name])];
+  }));
+  return { noteId: row.id, title: row.title ?? null, platformTime: row.time ?? null, status: row.status,
+    moderationFlags: [...new Set([...row.flags, ...(match?.labels ?? []).filter(label => /限流|不予推荐|仅自己可见|减少推荐|查看修改建议/.test(label))])],
+    ...stats, metricSource: match ? 'creator-content-analysis' : Object.keys(fallback).length ? 'creator-note-manager' : null };
 }
 
 function timestamp(text, now) {
@@ -164,7 +173,7 @@ export function rankComments(rows, sort, limit, now = Date.now()) {
 }
 
 async function withTab(shim, url, action) {
-  const tab = await shim.chrome.tabs.create({ url, active: false });
+  const tab = await shim.chrome.tabs.create({ url, active: url === manager });
   try { return await action(tab.id); }
   finally { await shim.chrome.tabs.remove(tab.id).catch(() => {}); }
 }
@@ -211,7 +220,8 @@ export async function collectCreatorAnalytics({ shim, cdp }, account, options) {
       }
       throw Error('账号首页未读到粉丝、获赞收藏及近 7 日周期');
     });
-    const managerRows = (await withTab(shim, manager, tab => collectManager(cdp, tab, account))).rows;
+    const managed = await withTab(shim, manager, tab => collectManager(cdp, tab, account, { allowPartial: true }));
+    const managerRows = managed.rows;
     const content = await withTab(shim, creatorOrigin + contentPage, async tab => {
       await waitForCreator(cdp, tab, account, contentPage);
       const rows = [];
@@ -243,9 +253,10 @@ export async function collectCreatorAnalytics({ shim, cdp }, account, options) {
     });
     const notes = joinCreatorNotes(managerRows, content.rows);
     const selected = options.noteId ? notes.find(n => n.noteId === options.noteId) :
-      notes.find(n => n.status === '已发布' && n.comments > 0);
+      notes.find(n => n.noteId && n.status === '已发布' && n.comments > 0);
     const commentSample = await commentsFor(shim, cdp, selected, options);
-    return { account, fetchedAt: new Date().toISOString(), accountMetrics, contentAnalysis: content.status, contentCoverage: { read: content.rows.length, total: content.total }, notes,
+    return { account, fetchedAt: new Date().toISOString(), accountMetrics, contentAnalysis: content.status, contentCoverage: { read: content.rows.length, total: content.total },
+      managerCoverage: { read: managerRows.length, total: managed.total, complete: managed.complete }, notes,
       commentSample };
   } finally {
     shim.closeConnection();
