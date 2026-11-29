@@ -9,7 +9,26 @@ export function commentPage(esc,data){
 }
 export function initCommentPage({esc,api,toast,accountId}){
  const root=document.querySelector('.comment-page');if(!root||initialized.has(root))return;initialized.add(root);let offset=0,loading=false;
- const refresh=async()=>{if(loading||!root.isConnected)return;loading=true;try{const state=root.querySelector('[data-comment-state]').value;const data=await api('/api/comments?accountId='+encodeURIComponent(accountId)+'&state='+encodeURIComponent(state)+'&offset='+offset);if(root.isConnected)root.querySelector('[data-comment-list]').innerHTML=commentRows(esc,data);}catch(error){root.querySelector('[data-comment-message]').textContent=error.message;}finally{loading=false;}};
+ const stateSelect=root.querySelector('[data-comment-state]');
+ const refresh=async()=>{
+  if(loading||!root.isConnected)return;
+  loading=true;
+  const state=stateSelect.value,requestedOffset=offset;
+  const changed=()=>stateSelect.value!==state||offset!==requestedOffset;
+  const message=root.querySelector('[data-comment-message]');
+  try{
+   const data=await api('/api/comments?accountId='+encodeURIComponent(accountId)+'&state='+encodeURIComponent(state)+'&offset='+requestedOffset);
+   if(root.isConnected&&!changed()){
+    root.querySelector('[data-comment-list]').innerHTML=commentRows(esc,data);
+    message.textContent='账号筛选沿用顶部X账户选择。';
+   }
+  }catch(error){
+   if(root.isConnected&&!changed())message.textContent=error.message;
+  }finally{
+   loading=false;
+   if(changed())void refresh();
+  }
+ };
  root.addEventListener('change',event=>{if(event.target.matches('[data-comment-state]')){offset=0;void refresh();}});
  root.addEventListener('click',async event=>{
   const prompt=event.target.closest('[data-comment-prompt]');if(prompt){try{const r=await fetch('/api/comments/ai-prompt');if(!r.ok)throw Error('暂未取得评论接入指令');await navigator.clipboard.writeText(await r.text());toast('已复制评论接入指令');}catch(error){toast(error.message);}return;}
