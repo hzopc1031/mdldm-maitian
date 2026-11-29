@@ -11,7 +11,7 @@ const home=fs.mkdtempSync(path.join(os.tmpdir(),'maitian-comments-'));
 process.env.MAITIAN_HOME=home;process.env.MAITIAN_CONFIG=path.join(home,'config.json');
 fs.writeFileSync(process.env.MAITIAN_CONFIG,'{}');
 const {createCommentService,normalizeComment,commentUrl}=await import('../src/comment-service.mjs');
-const {executeXComment,verifyCommentContext}=await import('../src/x-comment-executor.mjs');
+const {executeXComment,verifyCommentContext,verifyXComment}=await import('../src/x-comment-executor.mjs');
 const {createCommentsHttp}=await import('../src/comments-http.mjs');
 const {createXAccount,bindXAccount,initXAccounts}=await import('../src/x-accounts.mjs');
 const {commentPage}=await import('../src/web/comment-page.js');
@@ -102,5 +102,33 @@ try{
  assert.throws(()=>verifyCommentContext({url:reply.url,cards:[root,reply]},task,reply.url),/直接回复/);
  assert.throws(()=>verifyCommentContext({url:task.target.url,cards:[parent]},task),/原帖关系/);
  assert.throws(()=>verifyCommentContext({url:reply.url,cards:[root,parent,{...reply,content:'wrong'}]},task,reply.url),/全文/);
+ const destination='https://docs.example.test/models/',short='https://t.co/Preview1';
+ const linkedTask={...task,state:'unknown',content:'官方链接 '+destination,submissionIntentAt:task.startedAt,finishedAt:new Date().toISOString()};
+ const preview={...reply,content:'官方链接',previewUrls:[short]};
+ async function checkPreview({rendered=preview,ancestors=[root,parent],redirect=destination,status=301}={}){
+  let url,requests=0;
+  const reader={goto:async value=>{url=value;},screenshot:async()=>{},evaluate:async(fn,...args)=>{
+   if(fn.name==='visibleXIdentity')return {handle:task.account,url};
+   assert.equal(fn.name,'commentPageView');
+   assert.equal(args[0],reply.url);
+   return {url,cards:[...ancestors,{...rendered}]};
+  }};
+  const proof=verifyXComment(linkedTask,{folder:home,url:reply.url},{config,db,wait:async()=>{},withPage:async(r,c,fn)=>fn(reader),
+   request:async(value,options)=>{
+    assert.equal(++requests,1);
+    assert.equal(value,short);
+    assert.equal(options.method,'HEAD');
+    assert.equal(options.redirect,'manual');
+    return new Response(null,{status,headers:{location:redirect}});
+   }});
+  return proof;
+ }
+ assert.equal((await checkPreview()).content,linkedTask.content);
+ await assert.rejects(checkPreview({redirect:'https://docs.example.test/other/'}),/全文/);
+ await assert.rejects(checkPreview({status:200}),/全文/);
+ await assert.rejects(checkPreview({rendered:{...preview,content:'其他正文'}}),/全文/);
+ await assert.rejects(checkPreview({rendered:{...preview,previewUrls:[short,'https://t.co/Second']}}),/全文/);
+ await assert.rejects(checkPreview({rendered:{...preview,handle:'other'}}),/唯一主对象/);
+ await assert.rejects(checkPreview({ancestors:[root]}),/直接回复/);
  console.log('COMMENTS PASS: persistent queue, per-account/id and semantic dedup, alias provenance, login/busy checks, cancellation/restart pause, unknown locks, safe same-ID resume/history, HTTP origin/schema/path guards, UI relations, single browser submit and receipt verification. Mock browser only; no platform actions.');
 }finally{db.close();}

@@ -1,3 +1,7 @@
+## 2026-11-29 X 评论链接卡片核验
+
+Codex 在独立工作树 `codex/x-comment-link-preview` 修复 X 评论的只读发布核验。真实回复的末尾链接被 X 渲染为外链卡片，旧核验只读正文，导致首条已发但仍为 `unknown`，同一审阅批次后 4 条等待。新核验要求可见正文精确匹配、同一回复只有一个卡片短链且其重定向目标精确匹配，再按原有规则核对账号、发布时间、原帖与直接父评论。沿原评论记录补验，成功后再继续既有审阅批次。见 [执行记录](../../evidence/x-comment-link-preview-20261129/执行记录.md)。
+
 ## 2026-11-29 X 发帖填写超时
 
 Codex 在独立工作树 `codex/maitian-x-prefill-recovery` 核对 Antigravity 原稿。浏览器记录在 `fill-text` 停止，麦田捕获 `CDP 超时：Runtime.evaluate`。发布起点必须在点击前写入，原执行没有走到该步骤。工作台回执为 `unknown`，Drive 队首因此阻塞下一篇，评论阶段继续运行。Chrome 未回应的环境原因未确认。

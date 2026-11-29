@@ -1,5 +1,5 @@
 // Serialized into the owned X tab. Read only visible public content and controls.
-export function commentPageView(){
+export function commentPageView(replyUrl){
  const visible=e=>!!e&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';
  const column=document.querySelector('[data-testid="primaryColumn"]')||document.querySelector('main');
  const cards=[];
@@ -12,7 +12,14 @@ export function commentPageView(){
   const link=links[0],m=/^https:\/\/x\.com\/([^/]+)\/status\/(\d+)$/.exec(link.url);
   const texts=[...article.querySelectorAll('[data-testid="tweetText"]')].filter(e=>visible(e)&&owned(e));
   if(texts.length!==1)continue;
-  cards.push({id:m[2],handle:m[1].toLowerCase(),url:link.url,content:texts[0].innerText.replace(/\r\n?/g,'\n'),createdAt:link.time.getAttribute('datetime')});
+  const card={id:m[2],handle:m[1].toLowerCase(),url:link.url,content:texts[0].innerText.replace(/\r\n?/g,'\n'),createdAt:link.time.getAttribute('datetime')};
+  if(replyUrl&&link.url.toLowerCase()===replyUrl.toLowerCase()){
+   const preview=[...article.querySelectorAll('a[href]')].filter(e=>visible(e)&&e.closest('article')===article&&
+    !texts[0].contains(e)&&!e.closest('[data-testid="quoteTweet"]')&&e.closest('[data-testid^="card."]')&&
+    /^https:\/\/t\.co\/[A-Za-z0-9]+$/.test(e.href));
+   card.previewUrls=[...new Set(preview.map(e=>e.href))];
+  }
+  cards.push(card);
  }
  const toastUrls=[...document.querySelectorAll('[role="alert"] a[href]')].filter(visible).map(a=>a.href).filter(u=>/^https:\/\/x\.com\/[A-Za-z0-9_]{1,15}\/status\/[1-9]\d{0,24}$/.test(u));
  return {url:location.href,cards,toastUrls};

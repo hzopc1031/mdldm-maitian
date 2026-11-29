@@ -92,16 +92,37 @@ async function confirmIdentity(page,task,url,wait){
  }
  throw Error('未确认指定页面上的当前登录账户');
 }
-async function readCommentProof(task,page,url,folder,wait,now){
+const xShortLink=/^https:\/\/t\.co\/[A-Za-z0-9]+$/;
+async function resolveShortLink(url,request){
+ if(!xShortLink.test(url))return null;
+ try{
+  const response=await request(url,{method:'HEAD',redirect:'manual',signal:AbortSignal.timeout(5000)});
+  if([301,302,303,307,308].includes(response.status))return response.headers.get('location');
+ }catch{}
+ return null;
+}
+async function readCommentProof(task,page,url,folder,wait,now,request){
  const candidate=commentUrl(url);
  if(candidate.handle!==task.account.toLowerCase()||[task.root.id,task.target.id].includes(candidate.id))throw Error('核验链接并非本账号的新评论');
  await page.goto('https://x.com/home');await confirmIdentity(page,task,'https://x.com/home',wait);
  await page.goto(candidate.url);let focus,lastError;
+ const trailingLink=/\s+(https?:\/\/[^\s<>]+)$/.exec(task.content);
+ const shortDestinations=new Map();
  // X may render the new reply before its conversation ancestors. Wait for the
  // entire parent/root proof, not merely for the new reply card to appear.
  for(let i=0;i<40;i++){
   await confirmIdentity(page,task,candidate.url,wait);
-  try{focus=verifyCommentContext(await page.evaluate(commentPageView),task,candidate.url);break;}catch(error){lastError=error;}
+  try{
+   const view=await page.evaluate(commentPageView,candidate.url);
+   const rendered=view.cards.find(card=>card.id===candidate.id&&card.handle===candidate.handle);
+   if(trailingLink&&rendered?.content===task.content.slice(0,trailingLink.index)&&rendered.previewUrls?.length===1){
+    const [short]=rendered.previewUrls;
+    if(!shortDestinations.has(short))shortDestinations.set(short,await resolveShortLink(short,request));
+    // X can replace the last URL with the visible preview card.
+    if(shortDestinations.get(short)===trailingLink[1])rendered.content=task.content;
+   }
+   focus=verifyCommentContext(view,task,candidate.url);break;
+  }catch(error){lastError=error;}
   await wait(300);
  }
  if(!focus)throw lastError||Error('完整评论会话未加载');
@@ -110,10 +131,10 @@ async function readCommentProof(task,page,url,folder,wait,now){
  await page.screenshot(path.join(folder,'after.png'));
  return {verified:true,account:task.account,content:focus.content,url:candidate.url,rootId:task.root.id,parentId:task.target.id,verifiedAt:now().toISOString()};
 }
-export async function verifyXComment(task,{folder,url},{config,db,withPage=withCommentPage,wait=delay,now=()=>new Date()}={}){
- return withPage(task,{config,db},page=>readCommentProof(task,page,url,folder,wait,now));
+export async function verifyXComment(task,{folder,url},{config,db,withPage=withCommentPage,wait=delay,now=()=>new Date(),request=fetch}={}){
+ return withPage(task,{config,db},page=>readCommentProof(task,page,url,folder,wait,now,request));
 }
-export async function executeXComment(task,{folder,beforeSubmit,onStage=()=>{},onContext=()=>{},onCandidate=()=>{}},{config,db,withPage=withCommentPage,wait=delay,now=()=>new Date()}={}){
+export async function executeXComment(task,{folder,beforeSubmit,onStage=()=>{},onContext=()=>{},onCandidate=()=>{}},{config,db,withPage=withCommentPage,wait=delay,now=()=>new Date(),request=fetch}={}){
  let intent=false;
  try{return await withPage(task,{config,db},async page=>{
   const until=async(fn,message)=>{for(let i=0;i<20;i++){const value=await fn();if(value)return value;await wait(300);}throw Error(message);};
@@ -154,7 +175,7 @@ export async function executeXComment(task,{folder,beforeSubmit,onStage=()=>{},o
   if(!candidate)throw Error('未取得本次评论公开链接，发送结果未确认，禁止重发');
   await onCandidate(candidate);
   if(!page.withReadOnlyPage)throw Error('缺少独立只读核验标签，禁止导航提交页');
-  return page.withReadOnlyPage(reader=>readCommentProof(task,reader,candidate,folder,wait,now));
+  return page.withReadOnlyPage(reader=>readCommentProof(task,reader,candidate,folder,wait,now,request));
  });}catch(error){
   if(!intent&&error.code!=='POSSIBLE_EXISTING')error.safeBeforeSubmit=true;
   throw error;
