@@ -88,3 +88,10 @@ Liu 明确授权公开发一条实测。使用生产麦田 `5eb59a5`，等待既
 10:43:43 接收 HTTP 202，随后真实点击 X 发布，10:43:58 读到 X 发送提示，10:44:01 在公开帖详情读回作者、全文、时间与实际链接。10:44:02 麦田最终为 `published`，只一次发布操作，`publicVerified:true`、`editorClosed:true`、`existingTabsPreserved:true`。人工查看原始截图也核对到 @sukicode 和完整正文「周日早上，手机先放一边。出门买份热乎的早餐，顺路走一走。」这次验证覆盖公开发帖及成功后关闭编辑页；不计作有图、第二账号或评论实发。
 
 [公开帖](https://x.com/sukicode/status/2126869750328484060) · [原始截图](../../evidence/x-live-publish-20261129/x-publication-verified.png) · [提交意图](../../evidence/x-live-publish-20261129/publish-intent.json) · [原HTTP回执](../../evidence/x-live-publish-20261129/publish-response.json) · [最终记录](../../evidence/x-live-publish-20261129/final-record.json) · [编辑器读回](../../evidence/x-live-publish-20261129/editor-evidence.json)。
+
+## OPS-02　任务结束关闭自己的 Chrome 页面（2026-11-29）
+
+1. **冷启动**。原有 X 共用浏览器入口会开浏览器启动页，后续只关闭另外新建的操作页。第一轮实测发现 Chrome 把命令行的空白页片段替换成新标签页，因此不能据此认领。改为本机临时文件形成唯一标记，只认领精确匹配的页面，复用它进行操作。独立真实 Chrome 复测从一个启动页开始，完成后该页关闭，监听随最后一个窗口退出。[第一轮](../../evidence/browser-window-cleanup-20261129/real-isolated-chrome.json) · [最终实测](../../evidence/browser-window-cleanup-20261129/real-isolated-chrome-final.json)。
+2. **已有浏览器**。独立真实 Chrome 保留一个模拟用户页，复用操作仅增加一个临时页，结束后页面 ID 恢复到原集合。X 登录检查和发布前的当前账号核对使用临时标签。采集仍保留独立窗口，避免切走主窗口后滚动停滞。评论执行与独立读回统一关闭各自页面，连接或操作失败走同一收尾。手动登录、留给本人处理和结果未知的编辑页继续保留。
+3. **正式账号检查**。维护脚本备份并重启 `26672 → 25784`，契约 v4、首页 200。首次测试程序假定 Peanut 已在监听，未触发操作就退出。修正观测脚本后，Peanut 和 Suki 各通过一次账号检查，两号操作前后均无残留 Chrome 窗口。评论发送与公开发帖本轮未重新执行，收尾路径由隔离回归覆盖。[首次观测](../../evidence/browser-window-cleanup-20261129/production-initial-no-listener.json) · [正式检查前后](../../evidence/browser-window-cleanup-20261129/production-checks.json) · [41 项本地回归](../../evidence/browser-window-cleanup-20261129/final-selftests/results.json) · [维护回执](../../evidence/publish-redesign-20261123/maintenance-20261129-105804-995.json)。
+4. **正式采集**。10:59 启动一次 Suki「更新今日作品数据」。采集中实测一个窗口，11:01 正常完成并读回当日 8 篇，完成后窗口与监听均归零。既有草稿和公开记录无新提交。[正式采集前后窗口和回执](../../evidence/browser-window-cleanup-20261129/production-collection.json)。

@@ -24,7 +24,7 @@ export async function assertXAccount(page, account, wait = pause) {
 }
 
 export async function loginX(config, { waitLogin = false, manualLogin=false, withBrowser=withL1Browser, bind=bindConfiguredX } = {}) {
-  if(config._sharedXRoute){reportL1Progress('checking_login');await withBrowser(config,async page=>{await assertXAccount(page,l1Account(config,'x'));},'x');reportL1Progress('identity_confirmed');console.log('已确认原专用Chrome账号；窗口保留');return;}
+ if(config._sharedXRoute){reportL1Progress('checking_login');await withBrowser(config,async page=>{await assertXAccount(page,l1Account(config,'x'));},'x');reportL1Progress('identity_confirmed');console.log('已确认专用 Chrome 账号');return;}
   if(manualLogin){
     const {nativeLoginX}=await import('./x-native-login.mjs');const handle=await nativeLoginX(config);bind(config,handle);reportL1Progress('identity_confirmed');console.log(`X原生登录已核验：@${handle}`);return;
   }
@@ -168,7 +168,7 @@ export async function collectX(config, { withBrowser = withL1Browser, wait = pau
     await wait(); await page.goto(PROFILE); await assertXAccount(page, account, wait);
     console.log(`X ${account}：${window ? window.date+'（北京时间）' : '历史近30天'} ${selected.posts.length} 篇；日期未知跳过 ${selected.skipped.unknownTime}；补读 ${posts.size} 篇；粉丝 ${followers ?? 'NULL'}`);
     return { platform: 'x', account, accountId:config._xAccountRoute?.id, captured_at: now().toISOString(), source: 'chrome/page', followers, posts: [...posts.values()], ...(window ? {collection:{...window, complete:selected.skipped.unknownTime===0,unknownDates:selected.skipped.unknownTime}} : {}) };
-  }, 'x'));
+  }, 'x', {sharedWindow:true}));
   // 浏览器阶段与最终账号校验全部成功、关闭本次 Chrome 后才打开可写数据库。
   reportL1Progress('saving');
   return persist(observation);

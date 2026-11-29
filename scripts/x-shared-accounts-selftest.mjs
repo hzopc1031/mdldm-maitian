@@ -10,10 +10,13 @@ const {sharedXRoute}=await import('../src/x-shared-routes.mjs');const {withShare
 const {browserSettings}=await import('../src/l1-browser.mjs');const {loginX}=await import('../src/l1-x.mjs');const {withSharedCommentPage}=await import('../src/x-comment-executor.mjs');
 const config={xHandle:'WorkDemo',l1:{x:{browserExecution:true}},publishPrep:{x:{browserExecution:true}}};
 initXAccounts(db);const slot=createXAccount(db,{label:'生活账户'}),route=sharedXRoute('everyday');
-const makeDriver=()=>({launch:async input=>{assert.equal(input.port,9337);assert.equal(input.profile,route.profile);return {pid:321};},verifyBrowserProfile:async()=>({pids:[321],profile:route.profile})});
+const makeDriver=()=>({launch:async input=>{assert.equal(input.port,9337);assert.equal(input.profile,route.profile);return {pid:321,reused:true};},verifyBrowserProfile:async()=>({pids:[321],profile:route.profile})});
 function makeConnection(handle='LifeDemo',login=false){
- const commands=[];return {pid:321,commands,closed:false,close(){this.closed=true;},async send(method,params){commands.push([method,params]);
-  if(method==='Target.createTarget')return {targetId:'own'};if(method==='Target.attachToTarget')return {sessionId:'own-session'};
+ const commands=[];let opened=false;return {pid:321,commands,closed:false,close(){this.closed=true;},async send(method,params){commands.push([method,params]);
+  if(method==='Target.createTarget'){opened=true;return {targetId:'own'};}
+  if(method==='Target.getTargets')return {targetInfos:opened?[{targetId:'own'}]:[]};
+  if(method==='Target.closeTarget'){assert.equal(params.targetId,'own');opened=false;return {success:true};}
+  if(method==='Target.attachToTarget')return {sessionId:'own-session'};
   if(method==='Runtime.evaluate')return {result:{value:{handle,url:'https://x.com/home',login}}};return {};
  }};
 }
@@ -34,8 +37,10 @@ prep.start(post.id,'publish',undefined,undefined,slot.id);await new Promise(r=>s
 let reused=false;await loginX(scoped,{manualLogin:true,withBrowser:async(c,fn)=>{reused=true;assert.equal(c._sharedXRoute.key,'everyday');return fn({evaluate:async()=>({handle:'LifeDemo',url:'https://x.com/home'})});}});assert.equal(reused,true);
 const duplicate=createXAccount(db,{label:'duplicate'});assert.throws(()=>connectXAccount(db,config,duplicate.id,'everyday','LifeDemo'),/已经在另一/);assert.throws(()=>connectXAccount(db,config,slot.id,'work','WorkDemo'),/不可切换/);assert.throws(()=>connectXAccount(db,config,'default','work','LifeDemo'),/证明/);
 connectXAccount(db,config,'default','work','WorkDemo');assert.equal(xAccountConfig(config,'default',db)._sharedXRoute.key,'work');assert.equal(listXAccounts(db,config).length,3);
-const d=makeDriver();let ownClosed=0;d.listAccounts=()=>({accounts:{arbitrary:{...route,expectedHandle:'LifeDemo'}}});d.Page={attach:async()=>({_owned:true,_port:9337,targetId:'comment-own',closeOwned:async()=>ownClosed++,goto:async()=>{},eval:async()=>{},typeText:async()=>assert.fail('Readiness must not type')})};
-await withSharedCommentPage({account:'LifeDemo'},{profile:route.profile,port:9337},async()=>{},d);assert.equal(ownClosed,1);
+const d=makeDriver();d.listAccounts=()=>({accounts:{arbitrary:{...route,expectedHandle:'LifeDemo'}}});
+const commentConnection=makeConnection();
+await withSharedCommentPage({account:'LifeDemo'},{profile:route.profile,port:9337},async()=>{},d,{connect:async()=>commentConnection,wait:async()=>{}});
+assert.equal(commentConnection.commands.filter(([m])=>m==='Target.closeTarget').length,1);
 const before=db.prepare('SELECT * FROM x_account_connections ORDER BY account_id').all();registrations.accounts.everyday.port=9338;fs.writeFileSync(registry,JSON.stringify(registrations));assert.throws(()=>resolveXRecord(db,config,slot.id),/公开路由发生变化/);assert.deepEqual(db.prepare('SELECT * FROM x_account_connections ORDER BY account_id').all(),before);
 assert.throws(()=>connectXAccount(db,config,slot.id,'everyday','LifeDemo',route),/核验后公开X路由发生变化/);
 db.close();console.log('SHARED ACCOUNTS PASS: public registration, wrong/unlogged/unknown identity blocks before binding, stable IDs and original profiles retained, both shared routes persisted, duplicate/switch/tamper rejection, login/collection/publish routing, 9337 comments and owned-tab-only cleanup. Offline injected browser.');

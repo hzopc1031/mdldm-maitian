@@ -7,6 +7,7 @@ import {home} from './l1-config.mjs';
 import {matchesSharedXRoute} from './x-shared-routes.mjs';
 import {confirmXPublication,xSubmissionSignal,xPublishedCards} from './x-publication-proof.mjs';
 import {renderedXEditorText,renderedXText,xPageExpression} from './x-rendered-text.mjs';
+import {closeOwnedXTarget} from './x-owned-target.mjs';
 
 const port = 9336;
 const compose = 'https://x.com/compose/post';
@@ -185,18 +186,6 @@ function existingXEditor(url) {
     const u = new URL(url);
     return /(^|\.)(x|twitter)\.com$/i.test(u.hostname) && /^\/compose(?:\/|$)/.test(u.pathname);
   } catch { return false; }
-}
-
-async function closeOwnedXTarget(browser,targetId){
-  const exists=async()=>(await browser.send('Target.getTargets')).targetInfos.some(target=>target.targetId===targetId);
-  if(!await exists())return;
-  const result=await browser.send('Target.closeTarget',{targetId});
-  if(result?.success===false&&await exists())throw Error('关闭本次编辑页未成功');
-  for(let i=0;i<12;i++){
-    if(!await exists())return;
-    await delay(250);
-  }
-  throw Error('本次编辑页仍打开');
 }
 
 // Read the saved draft in a separate window. A stale or unresponsive composer
@@ -417,9 +406,9 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
                 async goto(url){const r=await readerCommand('Page.navigate',{url});if(r.errorText)throw Error('公开帖子导航失败');await publicationWait(1000);},
                 identity:()=>read(visibleXIdentity),cards:()=>read(xPublishedCards),
                 async screenshot(){const r=await readerCommand('Page.captureScreenshot',{format:'png'});evidence.publicScreenshot=path.join(folder,'x-publication-verified.png');fs.writeFileSync(evidence.publicScreenshot,Buffer.from(r.data,'base64'));},
-                close:()=>send('Target.closeTarget',{targetId:readerTarget})
+                close:()=>closeOwnedXTarget(browser,readerTarget)
               };
-            }catch(e){await send('Target.closeTarget',{targetId:readerTarget}).catch(()=>{});throw e;}
+            }catch(e){await closeOwnedXTarget(browser,readerTarget).catch(()=>{});throw e;}
           }
         });
         closeEditor=true;
