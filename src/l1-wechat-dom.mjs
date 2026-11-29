@@ -17,10 +17,16 @@ export function visibleWechatIdentity() {
 }
 export function visibleWechatFollowers() {
   const visible = el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
+  const totalLabel = /^(?:总用户数|用户总数|累计关注人数|总关注人数|总粉丝数|粉丝总数)$/;
+  const numeric = /^[\d,]+(?:\.\d+)?\s*[万亿kKmM]?$/;
   const results = [];
-  for (const label of [...document.querySelectorAll('span, div, p, dt')].filter(visible).filter(el => /^(?:总用户数|用户总数|累计关注人数|总关注人数|总粉丝数|粉丝总数)$/.test(el.innerText.trim()))) {
+  for (const card of [...document.querySelectorAll('.weui-desktop-user_num')].filter(visible)) {
+    const values = card.innerText.split('\n').map(s=>s.trim()).filter(Boolean);
+    if (values.length === 2 && totalLabel.test(values[0]) && numeric.test(values[1])) results.push(values[1]);
+  }
+  for (const label of [...document.querySelectorAll('span, div, p, dt')].filter(visible).filter(el => totalLabel.test(el.innerText.trim()))) {
     for (const box of [label.parentElement, label.parentElement?.parentElement].filter(Boolean)) {
-      const values = box.innerText.split('\n').map(s => s.trim()).filter(s => /^[\d,]+(?:\.\d+)?\s*[万亿kKmM]?$/.test(s));
+      const values = box.innerText.split('\n').map(s => s.trim()).filter(s => numeric.test(s));
       if (values.length === 1) { results.push(values[0]); break; }
     }
   }

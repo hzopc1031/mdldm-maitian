@@ -40,3 +40,13 @@
 21:19 四组关联回归通过，备份重启 `26892 → 27116`，首页 HTTP 200、契约 v4。用同一个已核验账号重新运行正式采集。[上线回执](../../evidence/platform-followup-20261129/wechat-maintenance.json)，[复测过程](../../evidence/platform-followup-20261129/wechat-fixed-collection.jsonl)
 
 21:20:40 正式复测成功。从北京时间 00:00 至发起时 21:19 完成列表遍历，当日 0 篇、日期未知 0，工作台统计再次读回同为 0。平台粉丝总数此次未读到，保留暂无。小红书和公众号本轮自开的采集窗口均已关闭。[正式采集回执及窗口确认](../../evidence/platform-followup-20261129/wechat-collection-verified.json)
+
+## 公众号粉丝与草稿补测
+
+21:27 独立只读核验公众号后台首页。总用户数为 17，渲染为同一个卡片的「总用户数」和「17」两行。旁边的 37 是其他指标，旧提取器没有为 17 归因。修复首页卡片结构的读取，数据冲突仍保留未知。关联回归首次因夹具假设必须有四次身份检查失败。改为在实际末页后模拟换号，确保写入前检查仍能拒绝。21:32 四组测试通过并备份重启 `27116 → 5916`，接着用正式采集验收入库。[现场字段证据](../../evidence/platform-followup-20261129/wechat-fans-probe.json)，[首次回归](../../evidence/platform-followup-20261129/fans-l1-wechat-selftest.log)，[重启回执](../../evidence/platform-followup-20261129/fans-maintenance.json)
+
+21:35:38 正式采集通过，公众号今日作品 0 篇，后台总用户数 17 已入库。生产统计 API 读回与微信后台独立值一致。9335 和 9342 均已退出。[实采过程](../../evidence/platform-followup-20261129/fans-collection.jsonl)，[生产读回](../../evidence/platform-followup-20261129/wechat-fans-verified.json)
+
+公众号草稿使用发布专用配置 9335，和 9342 采集资料分开。原发布工具的实际工作标签显示扫码登录，打开新的同目录扫码窗后等待 300 秒超时，已关闭该窗口。内部验收稿 `508c65f3-ec3d-4e40-ba92-bd9968d715c9` 已通过麦田校验，准备 `ed15d213-fe83-43cb-818f-a901dfedbfca`。只待重新完成 9335 扫码，然后沿该原 ID 存草稿并读回。这次尚未触发草稿保存。[登录预检](../../evidence/platform-followup-20261129/wechat-draft-status.json)，[扫码结果](../../evidence/platform-followup-20261129/wechat-draft-login.json)，[麦田检查回执](../../evidence/platform-followup-20261129/wechat-draft-qa-prepare.json)
+
+正式接口再次确认，B站、抖音、视频号、YouTube、Instagram 均无已配置账号。小红书公开发布仍待明确获准出稿，尚无本轮公开链接。11/30 的自然凌晨批次尚未到执行时间。

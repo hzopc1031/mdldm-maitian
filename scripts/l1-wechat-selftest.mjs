@@ -82,6 +82,9 @@ try {
   assert.equal(read(dom.visibleWechatFollowers, hidden), null);
   const ambiguousFans = doc(); ambiguousFans.children.push(metric('总粉丝数', '999'));
   assert.equal(read(dom.visibleWechatFollowers, ambiguousFans), null);
+  const homeTotals=el('document',{},'',[el('div',{},'',[el('span',{},'37'),
+    el('a',{class:'weui-desktop-user_num'},'', [el('strong',{},'总用户数'), el('strong',{},'17')])])]);
+  assert.equal(dom.wechatNumber(read(dom.visibleWechatFollowers,homeTotals)),17);
   const cards = read(dom.visibleWechatArticles, base);
   assert.equal(read(dom.visibleWechatArticles, doc([article('exact','2026年11月17日 9:05')]))[0].publishedAt,'2026-11-17T09:05:00+08:00');
   assert.equal(read(dom.visibleWechatArticles, doc([article('day','2026-11-17')]))[0].publishedAt,null);
@@ -147,10 +150,12 @@ try {
   const unconfigured = await collectWechat({}, '2026-11-17', { ...options, persist: async value => value });
   assert.equal(unconfigured.account, 'TestAccount');
   assert.equal(observation.posts[0].favorites, null); assert.equal(observation.source, 'wechat-visible-dom'); assert.ok(waits > 0);
-  let identityReads = 0;
+  let reachedEnd = false;
   await assert.rejects(collectWechat(config, '2026-11-17', { ...options, withBrowser: async (_c, fn) => fn({ goto: async () => {}, evaluate: async (fn, ...args) => {
-    if (fn === dom.visibleWechatIdentity && ++identityReads >= 4) return { names: ['Wrong'], trustedOrigin: true };
-    return read(fn, base, ...args);
+    if (fn === dom.visibleWechatIdentity && reachedEnd) return { names: ['Wrong'], trustedOrigin: true };
+    const result=read(fn, base, ...args);
+    if(fn===dom.advanceWechatArticles && result==='end')reachedEnd=true;
+    return result;
   } }) }), /不符/);
   assert.equal(writes, 1);
   const pages = [doc([article('pinned', '2026-01-01'), article('page1')]), doc([article('page2')])];

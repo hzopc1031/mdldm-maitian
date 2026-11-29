@@ -75,8 +75,11 @@ export async function collectWechat(config, date, { withBrowser = withL1Browser,
     const account = expected || (await page.evaluate(visibleWechatIdentity)).names[0];
     let followers = null;
     if(!targets){
-      await wait(); await page.evaluate(clickWechatSection, 'followers');
-      for (let i = 0; i < 6; i++) {
+      followers = wechatNumber(await page.evaluate(visibleWechatFollowers));
+      if (followers == null) {
+        await wait(); await page.evaluate(clickWechatSection, 'followers');
+      }
+      for (let i = 0; followers == null && i < 6; i++) {
         await wait(); await assertWechatAccount(page, account, wait);
         followers = wechatNumber(await page.evaluate(visibleWechatFollowers));
         if (followers != null) break;
