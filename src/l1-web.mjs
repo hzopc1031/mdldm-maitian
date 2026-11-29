@@ -15,6 +15,7 @@ const progressMessages = {
   checking_login: '正在确认专用窗口中的账号，请暂时不要关闭窗口',
   login_required: '当前未登录，请在专用窗口完成登录；确认成功后窗口会自动关闭',
   login_expired:'专用Chrome未通过当前账号核验，请在原窗口手动登录后重新检查',
+  identity_unconfirmed: '未核实专用窗口的账号，请检查登录',
   identity_confirmed: '账号已确认，正在结束本次登录',
   collecting: '正在读取平台可见数据，完成后生成本地日报',
   discovering: '正在按指定日期查找作品', reading_posts:'正在逐篇读取作品数据', saving:'正在核对账号并保存数据',
@@ -94,6 +95,7 @@ export function launchL1(action, { root, env = process.env, spawnChild = spawn, 
       if(rec.nativeLogin&&rec.progress?.stage==='checking_login'&&['starting','browser_ready'].includes(message.stage))return;
       rec.progress = { ...(rec.progress?.deadline?{deadline:rec.progress.deadline}:{}), stage: message.stage, message: progressMessages[message.stage], at: new Date().toISOString() };
       if (['login_required','login_expired'].includes(message.stage)) rec.loginState = 'logged_out';
+      if (message.stage === 'identity_unconfirmed') rec.loginState = 'unknown';
       if (message.stage === 'checking_login' && rec.loginState === 'logged_out') delete rec.loginState;
       if (message.stage === 'identity_confirmed') rec.loginState = 'logged_in';
       if (message.stage==='discovering' && Number.isSafeInteger(message.round) && message.round>0 && message.round<=120) rec.progress.message += `（第 ${message.round} 轮）`;

@@ -54,6 +54,8 @@ Liu于2026-11-28要求工作台功能逐项实测、留步骤和原始证据。�
 
 2026-11-29 晚间增加 [正式工作台逐项实测](button-audit-20261129.md)，含十项缺陷的首次结果、原始截图、修复与正式页面复验。历史平台实测仍见本台账。
 
+2026-11-29 20:38 [平台验收补查](platform-followup-20261129.md)补充两号真实评论证据、Peanut 实发和麦田原回执差别，并记录小红书、公众号采集失败却显示已登录的复现和修复。两国内平台验收仍待实际身份条件。
+
 - 正式界面使用本机 `http://127.0.0.1:8787`。打开相应页面，按表内步骤操作。查看 [生产 UI 结果](../../evidence/full-acceptance-20261128/live-ui/results.json) 中的 `at`、`path`、`width`、`last`、`history` 和 `screenshot`。截图为对应检查时 Chrome 输出的原始 PNG。23:49 前后的采集修复基线为 `12d1a91`，草稿的两次尝试分别使用修复前和选择器修复后的编辑器。后端零点补采使用 00:26:58 的服务部署。
 - 隔离页面使用全新临时数据库和 Chrome。对照 [桌面结果](../../evidence/full-acceptance-20261128/desktop-current/results.json) 和 [窄屏结果](../../evidence/full-acceptance-20261128/narrow-current/results.json) 的同名测试记录，每条有截图和断言说明。18 个场景覆盖入口和鉴权、总览、定时状态、统计、发布、栏目、账号、评论。该批运行基于采集修复版本，定时结果行是迁移前方案。真正的 390 宽度见正式页面记录。
 - Peanut 的旧编辑器图文读回在同标签通过，保存没有执行。Suki 最初在保存阶段 `Runtime.evaluate` 超时，独立打开 `/home` 一度停留在 X 加载页，指定主框架后仍无正文。00:32 后复核已登录 `@sukicode`，草稿箱里找到唯一全文一致记录，重开看到 180×180 和 512×512 两图均载入。重开时旧正文读取器仍返回不匹配，保留原检测失败及页面原图。结论是平台草稿已保存、麦田误报待确认，底层超时原因仍未查明，原回执未改、没有重试保存。[首次主框架读回](../../evidence/full-acceptance-20261128/suki-multimedia-draft/execution-contexts.json) · [列表全文](../../evidence/full-acceptance-20261128/suki-multimedia-draft/saved-list-retest.json) · [重开检测](../../evidence/full-acceptance-20261128/suki-multimedia-draft/original-draft-proof.json)。

@@ -14,7 +14,10 @@ export async function assertXhsAccount(page, account) {
     if (identity.login || identity.nickname) break;
     await pause();
   }
-  if (identity.login || identity.nickname !== account) throw new Error(`停止：期望可见昵称 ${account}，实际 ${identity.nickname || '暂无/未登录'}；未写入本次小红书数据`);
+  if (identity.login || identity.nickname !== account) {
+    reportL1Progress('identity_unconfirmed');
+    throw new Error(`停止：期望可见昵称 ${account}，实际 ${identity.nickname || '暂无/未登录'}；未写入本次小红书数据`);
+  }
 }
 export async function loginXhs(config, { waitLogin = false } = {}) {
   const account=l1Account(config,'xhs');
@@ -27,7 +30,10 @@ export async function loginXhs(config, { waitLogin = false } = {}) {
       reportL1Progress('waiting_login', timeoutMs);
       console.log(`请 Liu 在专用窗口扫码登录 ${account}；自动轮询可见昵称，无需回车，超时 ${timeoutMs} 毫秒。`);
       await waitForVisibleLogin(page, visibleIdentity, identity => {
-        if (identity.nickname && identity.nickname !== account) throw new Error(`停止：期望可见昵称 ${account}，实际 ${identity.nickname}；未采集、未写库`);
+        if (identity.nickname && identity.nickname !== account) {
+          reportL1Progress('identity_unconfirmed');
+          throw new Error(`停止：期望可见昵称 ${account}，实际 ${identity.nickname}；未采集、未写库`);
+        }
         return !identity.login && identity.nickname === account;
       }, timeoutMs);
     } else {

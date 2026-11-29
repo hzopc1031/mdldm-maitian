@@ -135,6 +135,13 @@ export function feed(n = 14) {
     return { ts: l.ts, episode: names[l.episode_id] || '', nick: nicks[l.episode_id] || '', platform: NAMES[l.platform] || l.platform || '', action: ACT[l.action] || l.action, result: STATE_CN[r] || String(r).slice(0, 40) };
   });
 }
+function legacyIdentityUnconfirmed(platform, record, identity) {
+  if (!record?.done || record.ok !== false || record.type !== 'collect' ||
+      !(Date.parse(record.endedAt) > Date.parse(identity?.checkedAt || identity?.confirmedAt))) return false;
+  if (platform === 'xhs') return /停止：期望可见昵称 [^\n]+；未写入本次小红书数据/.test(record.error || '');
+  if (platform === 'wechat') return /停止：无法确认预期公众号已登录；未采集、未写库/.test(record.error || '');
+  return false;
+}
 export function l1Status(xAccountId='default') {
   const scoped=xAccountConfig(config,xAccountId,db);
   return Object.fromEntries(L1_PLATFORMS.map(platform => {
@@ -156,9 +163,11 @@ export function l1Status(xAccountId='default') {
     }
     const lastAction = active || last;
     let loginNotice=null;if(platform==='x'){try{loginNotice=JSON.parse(getMeta(loginNoticeKey(xAccountId))||'null');}catch{}}
+    const savedLoginState=identity?.status || (identity?.confirmedAt?'logged_in':'unknown');
+    const latestUnconfirmed=savedLoginState==='logged_in'&&legacyIdentityUnconfirmed(platform,last,identity);
     const loginStatus = active?.type==='login' && active.loginState!=='logged_in'
       ? {state:active.loginState==='logged_out'?'logged_out':'checking',checkedAt:active.progress?.at}
-      : {state:identity?.status || (identity?.confirmedAt?'logged_in':'unknown'),checkedAt:identity?.checkedAt || identity?.confirmedAt};
+      : {state:latestUnconfirmed?'unknown':savedLoginState,checkedAt:latestUnconfirmed?last.endedAt:identity?.checkedAt || identity?.confirmedAt};
     let collection = null;
     if(lastAction?.type==='collect' && lastAction.date && lastAction.done && lastAction.ok) {
       try { const saved=JSON.parse(getMeta(collectionKey(platform,l1Account(localConfig,platform),lastAction.date)) || 'null');
@@ -558,10 +567,11 @@ function startL1Action(action){
       saveMeta.run(`l1:web:${key}`,JSON.stringify(record));
       if(platform==='x'&&record.loginNotice)saveXLoginNotice(db,xId,record.loginNotice);
       const confirmed=record.loginState==='logged_in'&&record.progress?.stage==='identity_confirmed'||record.done&&record.ok&&['login','connect','doctor','collect'].includes(record.type);
-      if(confirmed||record.loginState==='logged_out'){
+      const identityState=confirmed?'logged_in':record.loginState;
+      if(confirmed||identityState==='logged_out'||identityState==='unknown'){
         const {account,profile,identity}=l1Status(xId)[platform];
         const checkedAt=record.progress?.at||record.endedAt||record.startedAt;
-        saveMeta.run(`l1:web:identity:${key}`,JSON.stringify({...identity,account,profile,status:confirmed?'logged_in':'logged_out',checkedAt,...(confirmed?{confirmedAt:record.endedAt||checkedAt}:{})}));
+        saveMeta.run(`l1:web:identity:${key}`,JSON.stringify({...identity,account,profile,status:identityState,checkedAt,...(confirmed?{confirmedAt:record.endedAt||checkedAt}:{})}));
         if(record.done&&record.ok&&['login','connect','doctor'].includes(record.type))choosePlatform(db,platform,true);
       }
     }});

@@ -25,9 +25,16 @@ export function checkWechatIdentity(identity, account) {
 }
 export async function assertWechatAccount(page, account, wait = pause) {
   for (let i = 0; i < 6; i++) {
-    if (checkWechatIdentity(await page.evaluate(visibleWechatIdentity), account)) return;
+    const identity = await page.evaluate(visibleWechatIdentity);
+    try {
+      if (checkWechatIdentity(identity, account)) return;
+    } catch (error) {
+      reportL1Progress('identity_unconfirmed');
+      throw error;
+    }
     if (i < 5) await wait();
   }
+  reportL1Progress('identity_unconfirmed');
   throw new Error('停止：无法确认预期公众号已登录；未采集、未写库');
 }
 export async function loginWechat(config, { waitLogin = false } = {}) {

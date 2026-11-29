@@ -159,6 +159,37 @@ try {
   confirmedChild.emit('message',{type:'l1:progress',stage:'identity_confirmed'});
   assert.equal((await request('/api/l1/status')).json().platforms.wechat.loginStatus.state,'logged_in','Expose confirmation before closing the window');
   confirmedChild.emit('close',0);
+  const checkedWechat=(await request('/api/l1/status')).json().platforms.wechat.identity;
+  await post({type:'collect',platform:'wechat'});
+  const unconfirmedChild=children.at(-1).child;
+  unconfirmedChild.emit('message',{type:'l1:progress',stage:'identity_unconfirmed'});
+  unconfirmedChild.stderr.emit('data','核验未通过');
+  unconfirmedChild.emit('close',1);
+  const currentWechat=(await request('/api/l1/status')).json().platforms.wechat;
+  assert.equal(currentWechat.loginStatus.state,'unknown');
+  assert.equal(currentWechat.identity.confirmedAt,checkedWechat.confirmedAt);
+  assert.equal(currentWechat.last.error,'核验未通过');
+  await post({type:'login',platform:'wechat'});
+  const recoveredChild=children.at(-1).child;
+  recoveredChild.emit('message',{type:'l1:progress',stage:'identity_confirmed'});
+  recoveredChild.emit('close',0);
+  assert.equal((await request('/api/l1/status')).json().platforms.wechat.loginStatus.state,'logged_in');
+  const legacyDb=(await import('../src/db.mjs')).db;
+  const setLegacyRecord=legacyDb.prepare('INSERT OR REPLACE INTO meta(key,value) VALUES (?,?)');
+  for (const [platform,error] of [
+    ['xhs','L1 失败：停止：期望可见昵称 TwoPeanuts，实际 暂无/未登录；未写入本次小红书数据'],
+    ['wechat','L1 失败：停止：无法确认预期公众号已登录；未采集、未写库'],
+  ]) {
+    const previous=(await request('/api/l1/status')).json().platforms[platform];
+    const endedAt=new Date(Date.parse(previous.identity.checkedAt||previous.identity.confirmedAt)+1).toISOString();
+    const failure={type:'collect',done:true,ok:false,endedAt,error};
+    setLegacyRecord.run('l1:web:'+platform,JSON.stringify(failure));
+    const latest=(await request('/api/l1/status')).json().platforms[platform];
+    assert.deepEqual(latest.loginStatus,{state:'unknown',checkedAt:endedAt});
+    assert.deepEqual(latest.identity,previous.identity);
+    setLegacyRecord.run('l1:web:'+platform,JSON.stringify({...failure,error:'读取粉丝失败'}));
+    assert.equal((await request('/api/l1/status')).json().platforms[platform].loginStatus.state,'logged_in');
+  }
   for (const action of [null, [], { type: 'metrics' }, { type: 'doctor' }, { type: 'followers' }, { type: 'sync', id: 'a' },
     { type: 'submit', platform: 'x' }, { type: 'login', platform: 'unsupported-platform' }, { type: 'collect', platform: 'x;whoami' },
     { type: 'collect', platform: 'x', date: '2026-02-30' }, { type: 'collect', platform: 'x', date: '--submit' },
