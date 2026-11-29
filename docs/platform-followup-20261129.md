@@ -32,3 +32,11 @@
 20:54:15 公众号开始在独立专用窗口核验，20:54:25 读到明确的登录页，待本人用微信扫码并确认。[实时回执](../../evidence/platform-followup-20261129/live-wechat.jsonl)
 
 20:55 把同一个公众号扫码窗口置前。20:58 当前仍等手机确认，预计 21:04 本轮登录超时。已核对小红书正式统计和采集回执均为 4 篇，9340 已关闭。公众号 9342 为本次仍在等待扫码的窗口。[正式统计及窗口读回](../../evidence/platform-followup-20261129/live-readback.json)
+
+21:07 旧公众号窗口超时后按 Liu 要求从麦田重开。Liu 扫码确认，21:07:42 正式回执确认 `TwoPeanuts的AI`，随后在同一采集配置启动当日实采。[实时回执](../../evidence/platform-followup-20261129/live-wechat.jsonl)
+
+21:13 首轮采集达到 120 轮，未写库。独立只读核验显示原「发表记录」匹配把同一个链接和子标签当作两个候选，始终停在后台首页。进入正确列表后又发现日期在作品容器的同组字段内，格式有「11月23日」及「星期二 11:34」。现以唯一可操作的父节点定位，按北京时间基准解析同组日期，并识别真实分页末页。真实只读检查成功走完第 1 到第 6 页。列表中范围内没有可识别稳定 ID 的行会标记覆盖不全。[首次失败](../../evidence/platform-followup-20261129/wechat-first-collection.json)，[定位证据](../../evidence/platform-followup-20261129/wechat-list-full.json)
+
+21:19 四组关联回归通过，备份重启 `26892 → 27116`，首页 HTTP 200、契约 v4。用同一个已核验账号重新运行正式采集。[上线回执](../../evidence/platform-followup-20261129/wechat-maintenance.json)，[复测过程](../../evidence/platform-followup-20261129/wechat-fixed-collection.jsonl)
+
+21:20:40 正式复测成功。从北京时间 00:00 至发起时 21:19 完成列表遍历，当日 0 篇、日期未知 0，工作台统计再次读回同为 0。平台粉丝总数此次未读到，保留暂无。小红书和公众号本轮自开的采集窗口均已关闭。[正式采集回执及窗口确认](../../evidence/platform-followup-20261129/wechat-collection-verified.json)

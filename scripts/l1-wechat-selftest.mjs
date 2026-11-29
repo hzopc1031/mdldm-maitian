@@ -101,6 +101,32 @@ try {
   assert.equal(read(dom.clickWechatSection, base, 'followers'), true);
   assert.equal(read(dom.clickWechatSection, base, 'publish'), false);
   assert.equal(read(dom.advanceWechatArticles, base), 'end');
+  const reportLink=el('a',{class:'weui-desktop-menu__link menu_report'},'',[
+    el('span',{class:'weui-desktop-menu__name'},'发表记录'),
+  ]);
+  assert.equal(read(dom.clickWechatSection,el('document',{},'',[reportLink]),'posts'),true);
+  assert.equal(reportLink.clicked,true);
+  const competing=el('a',{},'发表记录');
+  reportLink.clicked=false;
+  assert.equal(read(dom.clickWechatSection,el('document',{},'',[reportLink,competing]),'posts'),false);
+  assert.equal(reportLink.clicked,false);
+  const card=article('sameGroup','',{}), unrelated=article('separateGroup','',{});
+  const datedGroup=el('div',{class:'weui-desktop-mass__content'},'',[
+    el('div',{class:'publish_hover_content'},'',[card,el('div',{class:'weui-desktop-mass__time'},'12月31日')]),
+  ]);
+  const scopedDates=read(dom.visibleWechatArticles,doc([datedGroup,unrelated]),'2027-01-01');
+  assert.equal(scopedDates.find(c=>c.id==='sameGroup').date,'2026-12-31');
+  assert.equal(scopedDates.find(c=>c.id==='sameGroup').publishedAt,null);
+  assert.equal(scopedDates.find(c=>c.id==='separateGroup').date,null);
+  const weekdayGroup=el('div',{class:'weui-desktop-mass__content'},'',[
+    article('weekday','',{}),el('div',{class:'weui-desktop-mass__time'},'星期二 11:34'),
+  ]);
+  const weekday=read(dom.visibleWechatArticles,doc([weekdayGroup]),'2026-11-29')[0];
+  assert.equal(weekday.date,'2026-11-24');
+  assert.equal(weekday.publishedAt,'2026-11-24T11:34:00+08:00');
+  const pageNumbers=el('document',{},'',[el('a',{class:'weui-desktop-pagination__num'},'5'),
+    el('span',{class:'weui-desktop-pagination__num weui-desktop-pagination__num_current'},'6')]);
+  assert.equal(read(dom.advanceWechatArticles,pageNumbers),'end');
   log('PASS 真实 DOM 函数：身份/隐藏和歧义粉丝/数值单位/明确0/缺项NULL；标签配对；安全文章ID与URL；只读菜单。');
   let writes = 0, closes = 0, waits = 0;
   const wait = async () => { waits++; };
