@@ -287,7 +287,7 @@ try {
   assert.equal((await request('/api/prep',{action:{type:'create',input:{platform:'x',content:'bad',submit:true}}})).code,400);
   assert.equal((await request('/api/prep',{action:{type:'create',input:{platform:'x',content:'bad'}},headers:{origin:'https://evil.test'}})).code,403);
 
-  assert.equal((await request('/api/comments/contract')).json().version,1);
+  assert.equal((await request('/api/comments/contract')).json().version,2);
   assert.equal((await request('/api/comments')).json().total,0);
   assert.equal((await request('/api/comments',{action:{type:'enqueue',input:{platform:'x'},actor:{runtime:'codex',sessionId:'offline'}},headers:postHeaders})).code,400);
   assert.equal((await request('/api/comments/contract',{auth:false})).code,401);

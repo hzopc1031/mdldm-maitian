@@ -1,10 +1,10 @@
 # AI通过麦田执行X评论
 
-AI自行选择目标、正文和账户，麦田只负责排队、执行和记录。当前仅支持X纯文字评论。本机地址`http://127.0.0.1:8787`，页面`/p#/comments`；不能把其他机器的127.0.0.1当作这台工作台。只允许同源本机调用，沿用工作台鉴权。
+AI自行选择目标、正文、栏目和账户，麦田只负责排队、执行和记录。当前仅支持X纯文字评论。本机地址`http://127.0.0.1:8787`，页面`/p#/comments`；不能把其他机器的127.0.0.1当作这台工作台。只允许同源本机调用，沿用工作台鉴权。
 
 ## 一次提交
 
-先GET `/api/comments/contract`，从`accounts`选择实际已登录账号的`id`，不能根据备注猜身份，也不能省略账户。`actor`为真实AI来源（`codex/dsh/grok/other`、本次真实`sessionId`，可带name），属于调用方上报，不代表认证。
+先 GET `/api/comments/contract`。从 `accounts` 选择已登录账号的 `id`，从 `columns` 选择符合评论主题的栏目名称 `name`。评论和帖子共用「管理栏目」里的栏目。契约 v2 要求新评论填写 `input.column`。`actor` 为真实 AI 来源（`codex/dsh/grok/other`、本次真实 `sessionId`，可带 `name`），由调用方上报。
 
 POST `/api/comments`，带`Content-Type: application/json`与`Origin: http://127.0.0.1:8787`：
 
@@ -17,6 +17,7 @@ POST `/api/comments`，带`Content-Type: application/json`与`Origin: http://127
     "rootUrl": "https://x.com/原帖作者/status/原帖ID",
     "targetUrl": "https://x.com/直接对象作者/status/直接对象ID",
     "content": "AI决定的完整评论正文",
+    "column": "从contract.columns读取的准确栏目名称",
     "requestId": "本次稳定任务编号"
   },
   "actor": {"runtime": "codex", "sessionId": "本次真实会话ID"}
@@ -51,8 +52,9 @@ curl.exe -sS -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:87
 
 ## 查看与接入
 
-- GET `/api/comments?accountId=<ID>&state=<状态>&limit=50&offset=0`：记录、数量和状态计数；limit1–200。没有accountId时返回各账户，页面默认沿用顶部账户选择。
-- GET `/api/comments/ai-prompt`：可直接给AI的实时接入指令，含当前已登录账号；页面提供复制按钮。
+- GET `/api/comments?accountId=<ID>&state=<状态>&columnId=<栏目ID>&limit=50&offset=0` 支持组合筛选和分页。`columnId=unassigned` 查历史未填栏目。单页 1–200 条。评论页面沿用顶部选中的 X 账号。
+- POST `/api/comments` 传 `{type:"set-column",id:"原记录ID",column:"栏目名称"}` 可更改同一记录的栏目。页面入口为该评论的「详情 → 保存栏目」。只写栏目元数据，原状态、提交证据和防重键保留。
+- GET `/api/comments/ai-prompt` 返回可直接给 AI 的实时接入指令，包含可用账号、栏目和各栏目说明。
 - GET `/api/comments/shot?id=<ID>&name=before|after`：本任务完整原始PNG，不接受任意文件路径。
 - 每条记录包含root/target/url、正文、决策AI、执行器、提交意图、核验时间、尝试历史、错误及可见原文快照。没有数据不造回执。
 

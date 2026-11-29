@@ -186,9 +186,13 @@ function browserChecks(test, image) {
       if(test==='comments'){
         await wait(()=>document.querySelectorAll('[data-comment-record]').length===3);
         check(!!document.querySelector('a[href="/p#/comments"]'),'comment navigation present');
-        check(document.body.innerText.includes('直接回复的评论')&&document.body.innerText.includes('查看发出的评论'),'public parent and reply links');
+        const sent=document.querySelector('[data-comment-record^="11111111"]');
+        sent.querySelector('summary').click();
+        check(sent.innerText.includes('直接回复的评论')&&sent.innerText.includes('查看发出的评论'),'collapsed details reveal parent and reply links');
+        sent.querySelector('summary').click();
         check(document.body.innerText.includes('<'+'script>unsafe<'+'/script>'),'untrusted content escaped');
-        const unknown=document.querySelector('[data-comment-record^="22222222"]');check(!unknown.querySelector('button'),'unknown has no resend action');
+        check(sent.querySelector('.comment-content').getBoundingClientRect().height>35,'multiline body preserves line breaks');
+        const unknown=document.querySelector('[data-comment-record^="22222222"]');check(!unknown.querySelector('[data-comment-cancel]'),'unknown has no resend or cancel action');
         if(!sessionStorage.getItem('qa-comments-done')){
           const dom=await import('/__qa/comment-dom');
           const fixture=document.createElement('section');
@@ -228,11 +232,24 @@ function browserChecks(test, image) {
           fixture.remove();
           document.querySelector('[data-comment-cancel]').click();await wait(()=>!document.querySelector('[data-comment-cancel]'));
           const select=document.querySelector('[data-comment-state]');select.value='unknown';select.dispatchEvent(new Event('change',{bubbles:true}));await wait(()=>document.querySelectorAll('[data-comment-record]').length===1);check(document.body.innerText.includes('未知结果样本'),'state filter');
+          const unknownRow=()=>document.querySelector('[data-comment-record^="22222222"]');
+          unknownRow().querySelector('summary').click();
+          const form=unknownRow().querySelector('[data-comment-edit-column]');
+          form.elements.column.value='AI工具分享';
+          form.querySelector('button').click();
+          await wait(()=>unknownRow()?.dataset.columnId==='ai-tools');
+          check(unknownRow().innerText.includes('结果未知'),'column edit preserves unknown state');
+          const column=document.querySelector('[data-comment-column]');
+          column.value='ai-news';column.dispatchEvent(new Event('change',{bubbles:true}));
+          await wait(()=>document.querySelector('.comment-empty'));
+          column.value='ai-tools';column.dispatchEvent(new Event('change',{bubbles:true}));
+          await wait(()=>unknownRow()?.dataset.columnId==='ai-tools');
           sessionStorage.setItem('qa-comments-done','1');location.reload();return;
         }
         check(!document.querySelector('[data-comment-cancel]'),'cancel persisted after refresh');
+        check(unknown.dataset.columnId==='ai-tools'&&unknown.innerText.includes('AI工具分享'),'column edit persisted after refresh');
         check(document.documentElement.scrollWidth<=document.documentElement.clientWidth+1,'comment page fits viewport');
-        await finish(true,'评论关系/来源/状态、正文转义、取消/筛选/刷新和真实DOM定位/错对象错账号拒绝均通过；无平台动作');return;
+        await finish(true,'评论换行、展开详情、编辑栏目、栏目和状态组合筛选、取消、刷新及X定位均通过；平台隔离');return;
       }
       if(test==='x-publish-accounts') {
         if(!sessionStorage.getItem('qa-publish-submitted')){
@@ -375,7 +392,7 @@ const server=http.createServer(async(req,res)=>{
   if((req.url.startsWith('/api/action')&&!['x-native-login','x-shared-accounts'].includes(current)) || (req.method==='POST' && req.url!=='/auth' && req.url!=='/api/prep' && !(['x-native-login','x-shared-accounts'].includes(current)&&req.url==='/api/action') && !(current==='comments'&&req.url==='/api/comments') && !(current==='x-publish-accounts'&&req.url==='/api/prep/posts') && !(current==='x-accounts'&&req.url==='/api/l1/x-accounts') && !(current.startsWith('columns')&&req.url==='/api/prep/columns'))) {
     violations.push('unexpected mutation');res.writeHead(403);res.end();return;
   }
-  if(current==='comments'&&req.url==='/api/comments'&&req.method==='POST'){let raw='';for await(const chunk of req)raw+=chunk;const a=JSON.parse(raw);if(a.type!=='cancel'){violations.push('unexpected comment execution');res.writeHead(403);res.end();return;}commentWrites++;req=Object.assign(Object.create(req),{[Symbol.asyncIterator]:async function*(){yield Buffer.from(raw);}});}
+  if(current==='comments'&&req.url==='/api/comments'&&req.method==='POST'){let raw='';for await(const chunk of req)raw+=chunk;const a=JSON.parse(raw);if(!['cancel','set-column'].includes(a.type)){violations.push('unexpected comment execution');res.writeHead(403);res.end();return;}commentWrites++;req=Object.assign(Object.create(req),{[Symbol.asyncIterator]:async function*(){yield Buffer.from(raw);}});}
   if(req.url==='/api/prep' && req.method==='POST') {
     // Only local create is allowed in rendered acceptance; never invoke a skill.
     let body='';for await(const d of req)body+=d;
@@ -427,7 +444,7 @@ try {
       const at=new Date().toISOString(),actor={runtime:'codex',name:'Codex',sessionId:'offline-comments-ui'};
       for(const [n,state] of [['1','sent'],['2','unknown'],['3','queued']]){
         const id=n.repeat(8)+'-'+n.repeat(4)+'-'+n.repeat(4)+'-'+n.repeat(4)+'-'+n.repeat(12);
-        const r={id,platform:'x',accountId:'default',account:'PeanutPair',state,requestId:'fixture-'+n,createdAt:at,actor,root:{id:'100',handle:'author',url:'https://x.com/author/status/100'},target:{id:'200',handle:'other',url:'https://x.com/other/status/200'},content:state==='unknown'?'<script>unsafe</script>未知结果样本':'隔离评论样本'+n,...(state==='sent'?{url:'https://x.com/PeanutPair/status/901',verifiedAt:at}:{}),...(state==='unknown'?{error:'发送结果未确认，禁止重发'}:{})};
+        const r={id,platform:'x',accountId:'default',account:'PeanutPair',state,requestId:'fixture-'+n,createdAt:at,actor,root:{id:'100',handle:'author',url:'https://x.com/author/status/100'},target:{id:'200',handle:'other',url:'https://x.com/other/status/200'},content:state==='unknown'?'<script>unsafe</script>未知结果样本':'隔离评论样本'+n+'\n第二行',...(state==='sent'?{columnId:'ai-news',url:'https://x.com/PeanutPair/status/901',verifiedAt:at}:{}),...(state==='unknown'?{error:'发送结果未确认，禁止重发'}:{})};
         db.prepare('INSERT INTO comment_jobs VALUES (?,?,?,?)').run(id,'ui-fixture-'+n,state,JSON.stringify(r));
       }
     }
@@ -462,7 +479,7 @@ try {
     const timer=setTimeout(()=>{timedOut=true;child.kill();},25000);
     const [code]=await once(child,'close');clearTimeout(timer);
     if(test==='prepare')db.prepare('DELETE FROM publish_preparations WHERE id IN (?,?)').run('legacy-wechat-fixture','project-x-fixture');
-    const writesOk=(!test.startsWith('columns')||columnWrites===2)&&(test!=='x-accounts'||accountWrites===2)&&(test!=='x-publish-accounts'||publishWrites===1)&&(test!=='comments'||commentWrites===1)&&(test!=='x-native-login'||nativeFixture.launches===2&&nativeFixture.confirms===2&&nativeFixture.cancels===1&&nativeFixture.open);
+    const writesOk=(!test.startsWith('columns')||columnWrites===2)&&(test!=='x-accounts'||accountWrites===2)&&(test!=='x-publish-accounts'||publishWrites===1)&&(test!=='comments'||commentWrites===2)&&(test!=='x-native-login'||nativeFixture.launches===2&&nativeFixture.confirms===2&&nativeFixture.cancels===1&&nativeFixture.open);
     const result={test,ok:code===0&&!timedOut&&report?.ok===true&&fs.existsSync(shot)&&writesOk,code,requestedTarget:target,authTargets,path:report?.path,detail:!writesOk?`Unexpected write counts columns=${columnWrites}, accounts=${accountWrites}, comments=${commentWrites}; ${report?.detail||'no browser report'}`:report?.detail || 'browser did not confirm assertions',...(test.startsWith('columns')?{columnWrites}:{}),viewport:report?.viewport,screenshot:shot};
     evidence.results.push(result);console.log(JSON.stringify(result));
     if(test.startsWith('columns'))db.prepare('DELETE FROM publish_columns WHERE name IN (?,?)').run('AI验收栏目','AI案例库');

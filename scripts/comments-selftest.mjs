@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import {createHash,randomUUID} from 'node:crypto';
 import {once} from 'node:events';
 import {DatabaseSync} from 'node:sqlite';
 import {setImmediate as nextTurn} from 'node:timers/promises';
@@ -29,15 +30,18 @@ const options={db,config,home,canUseAccount:()=>signed,isExternalBusy:()=>extern
  return {verified:true,account:mode==='wrong'?'WrongUser':r.account,content:r.content,url:`https://x.com/${r.account}/status/${1000+calls.length}`,rootId:r.root.id,parentId:r.target.id,verifiedAt:new Date().toISOString()};
 }};
 let service=createCommentService(options);
-const input=(requestId,content='离线评论正文',accountId='default')=>({platform:'x',accountId,rootUrl:'https://x.com/Author/status/100',targetUrl:'https://x.com/Other/status/200',content,requestId});
+const input=(requestId,content='离线评论正文',accountId='default')=>({platform:'x',accountId,rootUrl:'https://x.com/Author/status/100',targetUrl:'https://x.com/Other/status/200',content,requestId,column:'AI工具分享'});
 try{
  for(const url of ['http://x.com/a/status/1','https://x.com/a/status/1?token=x','https://x.com/a/status/1#x','https://evil.test/a/status/1','https://x.com:443/a/status/1','file:///a','https://u:p@x.com/a/status/1'])assert.throws(()=>commentUrl(url));
  assert.throws(()=>normalizeComment({...input('bad'),accountId:undefined},config,db),/明确选择/);
  assert.throws(()=>normalizeComment({...input('bad'),submit:true},config,db),/不接受/);
  assert.throws(()=>normalizeComment({...input('bad'),rootUrl:'https://x.com/Author/status/200'},config,db),/作者不一致/);
  assert.throws(()=>service.enqueue(input('bad'),undefined));signed=false;assert.throws(()=>service.enqueue(input('loggedout'),actor),/登录/);signed=true;
+ assert.throws(()=>service.enqueue({...input('no-column'),column:undefined},actor),{code:'COLUMN_REQUIRED'});
+ assert.throws(()=>service.enqueue({...input('bad-column'),column:'任意自造栏目'},actor),/栏目/);
  const first=service.enqueue(input('one'),actor),same=service.enqueue(input('one'),other),alias=service.enqueue(input('two'),other);
  assert.equal(first.id,same.id);assert.equal(first.id,alias.id);assert.equal(alias.actor.runtime,'codex');assert.equal(alias.deduplicated,true);assert.equal(calls.length,0);
+ assert.equal(first.columnId,'ai-tools');assert.equal(first.column,'AI工具分享');
  assert.throws(()=>service.enqueue(input('two','different'),actor),/requestId/);
  const second=service.enqueue(input('other-account','离线评论正文',extra.id),actor);assert.notEqual(second.id,first.id);
  externalBusy=false;await service.drain();await service.drain();assert.equal(service.get(first.id).state,'sent');assert.equal(service.get(second.id).state,'sent');assert.equal(calls.length,2);
@@ -47,6 +51,22 @@ try{
  externalBusy=true;const unknown=service.enqueue(input('unknown','提交后失联样本'),actor);mode='after';externalBusy=false;await service.drain();assert.equal(service.get(unknown.id).state,'unknown');assert.equal(service.get(unknown.id).mayHaveSent,true);
  const count=calls.length;assert.equal(service.enqueue(input('unknown-new-id','提交后失联样本'),other).id,unknown.id);assert.equal(calls.length,count);assert.throws(()=>service.resume(unknown.id,actor));
  externalBusy=true;const wrong=service.enqueue(input('wrong','错误作者回执'),actor);mode='wrong';externalBusy=false;await service.drain();assert.equal(service.get(wrong.id).state,'unknown');
+ const oldInput={...input('legacy','旧版评论'),column:undefined};
+ const oldData=normalizeComment(oldInput,config,db),oldId=randomUUID();
+ const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
+ const oldHash=hash({...oldData,requestId:undefined});
+ const oldRecord={...oldData,id:oldId,state:'sent',payloadHash:oldHash,actor,attempts:[{state:'sent'}]};
+ db.prepare('INSERT INTO comment_jobs VALUES (?,?,?,?)').run(oldId,hash([oldData.account.toLowerCase(),oldData.target.id,oldData.content]),'sent',JSON.stringify(oldRecord));
+ db.prepare('INSERT INTO comment_requests VALUES (?,?,?,?,?,?)').run('default',oldInput.requestId,oldId,oldHash,JSON.stringify(actor),new Date().toISOString());
+ assert.equal(service.list({columnId:'unassigned',state:'sent',accountId:'default'}).records[0].id,oldId);
+ assert.equal(service.enqueue(oldInput,actor).id,oldId);
+ const edited=service.setColumn(oldId,'AI热点新闻');
+ assert.equal(edited.columnId,'ai-news');assert.equal(edited.state,'sent');assert.equal(edited.payloadHash,oldHash);assert.deepEqual(edited.attempts,oldRecord.attempts);
+ assert.equal(service.enqueue(oldInput,actor).id,oldId,'editing metadata preserves the original request');
+ assert.equal(service.list({columnId:'ai-news',state:'sent',accountId:'default'}).total,1);
+ assert.equal(service.list({columnId:'ai-news',state:'unknown',accountId:'default'}).total,0);
+ assert.equal(service.list({columnId:'unassigned'}).total,0);
+ assert.throws(()=>service.list({columnId:'invalid'}),{code:'INVALID_INPUT'});
  externalBusy=true;const cancelled=service.enqueue(input('cancel','取消样本'),actor);service.cancel(cancelled.id);assert.equal(service.get(cancelled.id).state,'cancelled');assert.throws(()=>service.cancel(first.id));
  const queued=service.enqueue(input('restart','重启前排队样本'),actor);
  const interrupted=service.enqueue(input('interrupted','重启前执行样本'),actor),raw=service.get(interrupted.id);raw.state='running';raw.submissionIntentAt=new Date().toISOString();raw.mayHaveSent=true;
@@ -62,12 +82,15 @@ try{
  try{
   const base='http://127.0.0.1:'+server.address().port;
   const request=async(p,body,headers={})=>{const r=await fetch(base+p,{...(body?{method:'POST',body:JSON.stringify(body)}:{}),headers:{...(body?{'content-type':'application/json',origin:base}:{}),...headers}});return {status:r.status,data:await r.json()};};
-  assert.equal((await request('/api/comments/contract')).data.enqueueMeansSend,true);
+  const contract=(await request('/api/comments/contract')).data;
+  assert.equal(contract.enqueueMeansSend,true);assert.equal(contract.version,2);assert.ok(contract.columns.some(c=>c.id==='ai-tools'));
   assert.equal((await request('/api/comments',{type:'enqueue',input:input('http'),actor},{origin:'https://evil.test'})).status,403);
   assert.equal((await request('/api/comments/contract',null,{'x-forwarded-for':'127.0.0.1'})).status,403);
   assert.equal((await request('/api/comments',{type:'enqueue',input:input('http'),actor,command:'no'})).status,400);
   const accepted=await request('/api/comments',{type:'enqueue',input:input('http','HTTP队列样本'),actor});assert.equal(accepted.status,202);
   const id=accepted.data.record.id;assert.equal((await request('/api/comments/record?id='+id)).data.record.id,id);
+  assert.equal((await request('/api/comments',{type:'set-column',id,column:'AI实战详解'})).data.record.columnId,'ai-practice');
+  assert.equal((await request('/api/comments?state=queued&columnId=ai-practice')).data.total,1);
   assert.equal((await request('/api/comments',{type:'cancel',id})).data.record.state,'cancelled');
   assert.equal((await request('/api/comments',{type:'resume',id:unknown.id,actor})).status,409);
   assert.equal((await request('/api/comments',{type:'verify',id:unknown.id,url:'https://x.com/Other/status/9999',actor})).status,400);
@@ -102,5 +125,5 @@ try{
  assert.throws(()=>verifyCommentContext({url:reply.url,cards:[root,reply]},task,reply.url),/直接回复/);
  assert.throws(()=>verifyCommentContext({url:task.target.url,cards:[parent]},task),/原帖关系/);
  assert.throws(()=>verifyCommentContext({url:reply.url,cards:[root,parent,{...reply,content:'wrong'}]},task,reply.url),/全文/);
- console.log('COMMENTS PASS: persistent queue, per-account/id and semantic dedup, alias provenance, login/busy checks, cancellation/restart pause, unknown locks, safe same-ID resume/history, HTTP origin/schema/path guards, UI relations, single browser submit and receipt verification. Mock browser only; no platform actions.');
+ console.log('COMMENTS PASS: required column, legacy compatibility, metadata-only editing, combined API filters, persistent queue, dedup, unknown locks, safe same-ID resume/history, HTTP guards, single simulated submit and receipt verification. No platform actions.');
 }finally{db.close();}
