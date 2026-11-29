@@ -20,3 +20,15 @@
 旧回执只匹配已知的账号核验失败，并要求它晚于历史确认。新回执由采集进程发出明确的「未核实」事件。由此显示「登录待确认」，保留以前确认的时间和原始错误。粉丝数据读取失败等普通异常不会把账号标成未登录。后来成功核验会恢复「已登录」。没有改动现有登录资料或历史采集回执。
 
 20:37 备份并重启 `10808 → 26892`，首页 200、契约 v4。修复前 1440px 和 390px 的四次检查均复现，修复后四次均通过，展开各自的错误详情能读到原错误。首次复测窄屏沿用了桌面已展开的 DOM，再点导致合上。重新载入各个视口后四次均通过，保留前一次结果。正式接口核对了原采集失败、原零点回执、两号身份时间保持相同，独立测试 Chrome 端口已退出。41 项本地回归通过。[上线记录](../../evidence/platform-followup-20261129/maintenance.json)，[复现](../../evidence/platform-followup-20261129/browser-before/results.json)，[首次复测](../../evidence/platform-followup-20261129/browser/results.json)，[最终复测及原图](../../evidence/platform-followup-20261129/browser-final/results.json)，[正式读回](../../evidence/platform-followup-20261129/after.json)，[一致性核对](../../evidence/platform-followup-20261129/verified.json)，[本地回归](../../evidence/platform-followup-20261129/selftests/results.json)
+
+## 正式平台登录和采集续办
+
+20:49 由正式 8787 发起小红书登录核验。开始时 9340 对应的工作台采集专用 Chrome 未运行；新窗口由麦田启动。第一次真实页面要求登录，Liu 扫码后进入账号核验，但窗口先结束，原回执为失败。20:51 通过原入口、原专用目录重新检查，已确认 `TwoPeanuts` 真实登录，未要求重复扫码，接着触发当日采集。两轮登录和实际采集分别保留时间戳。[实时回执](../../evidence/platform-followup-20261129/live-xhs.jsonl)
+
+本机用于发布的专用资料与麦田默认采集资料是不同目录。此次采用麦田现有 9340（小红书）和 9342（公众号）的指定采集配置，不操作常用 Chrome、不读取或移动登录资料。两平台操作按麦田互斥约束串行。
+
+20:54 小红书正式采集完成。当天范围从 00:00 至触发时 20:51，确认遍历完成，4 篇、累计浏览 75、1 点赞、1 收藏、无日期未知作品。[正式采集回执和统计](../../evidence/platform-followup-20261129/xhs-collection-verified.json)
+
+20:54:15 公众号开始在独立专用窗口核验，20:54:25 读到明确的登录页，待本人用微信扫码并确认。[实时回执](../../evidence/platform-followup-20261129/live-wechat.jsonl)
+
+20:55 把同一个公众号扫码窗口置前。20:58 当前仍等手机确认，预计 21:04 本轮登录超时。已核对小红书正式统计和采集回执均为 4 篇，9340 已关闭。公众号 9342 为本次仍在等待扫码的窗口。[正式统计及窗口读回](../../evidence/platform-followup-20261129/live-readback.json)
