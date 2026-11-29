@@ -96,7 +96,10 @@ export function xReadView(account, homeTab) {
       keys.some(key => new URL(e.href).pathname.toLowerCase() === '/' + account + '/' + key));
     return links.map(text).find(Boolean) ?? null;
   };
-  const posts = outsidePosts.find(t => /^(?:[\d,]+(?:\.\d+)?\s*[KMW万亿]?\s*(?:posts?|个帖子|条帖子|条推文))$/i.test(t));
+  const title = header && path.toLowerCase() === '/' + account
+    ? [...column.querySelectorAll('h2,[role="heading"]')].find(e => visible(e) && !e.closest('article')) : null;
+  const posts = [...title?.parentElement?.children ?? []].filter(e => e !== title && visible(e)).map(text)
+    .find(t => /^[\d,]+(?:\.\d+)?\s*[KMW万亿]?\s*(?:posts?|个帖子|条帖子|条推文|则贴文|則貼文)$/i.test(t));
   return { url: location.href, attention, unavailable, empty, hasColumn: !!column, selectedHome, cards, gaps,
     listOrSearchReady: tabs.some(el => el.getAttribute('aria-selected') === 'true' && /^(Latest|最新)$/i.test(text(el))),
     profile: header ? { handle: account, followers: profileCount(['followers','verified_followers']),
