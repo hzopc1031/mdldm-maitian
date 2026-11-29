@@ -18,3 +18,15 @@
 - 四组节点回归通过，桌面 18 个隔离 Chrome 场景通过，540 px 请求宽度下四项重点场景通过。正式 GET-only 审计保留 8 个修复前及 17 个修复后截图和数据。窗口验证完成后关闭，本次测试端口 19587 已退出。 [回归日志](../../evidence/layout-and-columns-20261129/selftests/)、[隔离总结果](../../evidence/layout-and-columns-20261129/isolated-suite/results.json)、[正式总结果](../../evidence/layout-and-columns-20261129/after/results.json)
 - 实库 212 条评论和 212 条请求连同栏目、发布、准备、账号六张表，与备份逐行摘要一致。本次验收没有平台提交。 [摘要](../../evidence/layout-and-columns-20261129/protected-tables.json)
 - 调用方若缓存旧版评论请求，需要重新读取 [评论 API](comments-api.md) 或页面「复制 AI 评论接入指令」，把 `input.column` 加入新任务。旧请求按原 ID 查看，历史未填栏目由用户按实际内容补录。
+
+## 按发布日期排行与 X 卡片等高
+
+2026-11-29 22:15–22:22（北京时间），基线 `3217c0d`。Liu 要求数据统计能按天查看当日发布的最热 X 帖子，并指出并排账号卡片高度不齐。
+
+| 测试 | 步骤与预期 | 实际结果 | 证据 |
+| --- | --- | --- | --- |
+| 当日与历史排行 | 打开「数据统计」，默认看今天。点击昨天、全部历史，选日期，切换浏览量或点赞数。用两个账号的 /api/overview 核对作品 ID、北京时间和指标 | 正式 1440 和 390 px 一致。11 月 29 日 Suki 8 篇，最高 29 浏览、2 赞。Peanut 当天入库 0，昨天 18 篇，最高 320 浏览；空日显示所选日期暂无入库。全部历史翻到第二页后选择日期回到第一页 | [正式总结果](../../evidence/traffic-dates-20261129/live/results.json)、[Suki 手机排行](../../evidence/traffic-dates-20261129/live/390-suki-today-views.png)、[Peanut 昨天](../../evidence/traffic-dates-20261129/live/1440-peanut-yesterday.png) |
+| 北京时间日界 | 在隔离库放入 23:59:59 和 00:00:01 的两篇，打开真实浏览器切换日期和排序 | 前一条只进入昨天，后一条进入今天。浏览量和点赞排序、全部历史、手工选日期后的空态均通过 | [隔离 Chrome 结果](../../evidence/traffic-dates-20261129/isolated-final/results.json) |
+| 账号卡片等高 | 对照原状态，核对 1440、1204、880 px 的并排高度。在 1204 px 展开生活号历史登录提示，再测 390 px 单列 | 旧布局由各卡内容撑高，生活号多了一段历史登录提示。现在同一行上下对齐，1204 px 展开前均 443 px，展开后均 504 px。手机正常单列，卡间距 16 px | [1204 px](../../evidence/traffic-dates-20261129/live/1204-cards.png)、[展开后](../../evidence/traffic-dates-20261129/live/1204-cards-expanded.png)、[手机](../../evidence/traffic-dates-20261129/live/390-cards.png) |
+
+日期筛选只作用于 X 作品排行。排行榜按帖子发布日期筛选，指标取最近一次采集的累计值，其他跨平台历史汇总仍显示整体数据。三组项目回归、三个隔离 Chrome 场景和正式只读审计通过。现服 8787 的 PID 24416 已直接提供更新后的页面和样式，刷新即可加载。正式测试使用新建临时浏览器，只读麦田，结束后已关闭。 [回归日志](../../evidence/traffic-dates-20261129/selftests/)

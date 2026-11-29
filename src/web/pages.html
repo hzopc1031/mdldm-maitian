@@ -22,8 +22,10 @@
 <script src="/static/publish-prep.js"></script>
 <script src="/static/x-accounts-ui.js"></script>
 <script>
-let O = null, F = {}, timer = null, pick = null, pendingAction = null, actionError = '', libraryQuery = '', libraryPlatform = '', libraryPage = 0, calendarOffset = 0, focusedPlatform = '', trafficSort = 'views', trafficPage = 0;
+let O = null, F = {}, timer = null, pick = null, pendingAction = null, actionError = '', libraryQuery = '', libraryPlatform = '', libraryPage = 0, calendarOffset = 0, focusedPlatform = '', trafficSort = 'views', trafficDay = 'today', trafficPage = 0;
 const dayStr = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const trafficDayFormat = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'});
+const trafficTimeFormat = new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 const gainN = (p, n) => { const t = dayStr(new Date()), b = dayStr(new Date(Date.now() - n * 864e5)); return F[p] && F[p][t] != null && F[p][b] != null ? F[p][t] - F[p][b] : null; };
 const latest = (p) => { const d = Object.keys(F[p] || {}).sort(); return d.length ? { day: d[d.length - 1], total: F[p][d[d.length - 1]], n: d.length } : null; };
 const M = (e, p) => ((e.tasks.find(t => t.platform === p) || {}).m) || null;
@@ -41,22 +43,28 @@ let after = () => {};
 
 function xTrafficRanking() {
   const active = O.xAccounts?.find(a=>a.id===O.xAccountId);
+  const now = Date.now(), today = trafficDayFormat.format(now), yesterday = trafficDayFormat.format(now-864e5);
+  const selectedDay = trafficDay==='all'?'':trafficDay==='today'?today:trafficDay==='yesterday'?yesterday:trafficDay;
   const value = (row,key) => Number.isFinite(row.metrics?.[key]) ? row.metrics[key] : null;
   const works = O.episodes.flatMap(episode=>{
-    const task=episode.tasks.find(t=>t.platform==='x');
-    return task?[{episode,metrics:task.m}]:[];
+    const task=episode.tasks.find(t=>t.platform==='x'&&t.state==='published');
+    if(!task)return [];
+    const published = Date.parse(episode.publishedAt);
+    if(selectedDay&&(!Number.isFinite(published)||trafficDayFormat.format(published)!==selectedDay))return [];
+    return [{episode,metrics:task.m,published}];
   }).sort((a,b)=>(value(b,trafficSort)??-1)-(value(a,trafficSort)??-1));
   const limit=20, pages=Math.max(1,Math.ceil(works.length/limit));
   trafficPage=Math.min(trafficPage,pages-1);
   const start=trafficPage*limit;
   const measured=works.filter(row=>value(row,trafficSort)!==null).length;
   const rows=works.slice(start,start+limit).map((row,i)=>{
-    const {episode}=row,views=value(row,'views'),likes=value(row,'likes');
-    const published=episode.publishedAt||episode.schedule;
+    const {episode,published}=row,views=value(row,'views'),likes=value(row,'likes');
+    const datePrefix=!selectedDay&&Number.isFinite(published)?trafficDayFormat.format(published)+' ':'';
+    const publishedText=Number.isFinite(published)?datePrefix+trafficTimeFormat.format(published):'发布时间暂无';
     return `<tr data-traffic-work="${esc(episode.id)}" data-views="${views??''}" data-likes="${likes??''}">
       <td class="n">${value(row,trafficSort)===null?'–':start+i+1}</td>
       <td><a class="traffic-work-title" href="#/ep/${encodeURIComponent(episode.id)}">${esc(episode.name)}</a>
-      <small class="note">${published?publishedLabel(episode,published):'发布时间暂无'}</small></td>
+      <small class="note">${esc(publishedText)}</small></td>
       <td class="n">${views===null?'暂无':fmt(views)}</td>
       <td class="n">${likes===null?'暂无':fmt(likes)}</td>
     </tr>`;
@@ -67,13 +75,20 @@ function xTrafficRanking() {
         ${[['views','浏览量'],['likes','点赞数']].map(([key,label])=>`<button type="button" class="btn${trafficSort===key?' pri':''}" data-traffic-sort="${key}" aria-pressed="${trafficSort===key}">按${label}</button>`).join('')}
       </div>
     </div>
-    ${works.length?`<p class="note">已入库 ${works.length} 篇，有${trafficSort==='views'?'浏览量':'点赞数'} ${measured} 篇。按最新观测的累计值从高到低排列。</p>
+    <div class="traffic-date-controls">
+      <div class="btns" role="group" aria-label="发布日期">
+        ${[['today','今天'],['yesterday','昨天'],['all','全部历史']].map(([key,label])=>`<button type="button" class="btn${trafficDay===key?' pri':''}" data-traffic-day="${key}" aria-pressed="${trafficDay===key}">${label}</button>`).join('')}
+      </div>
+      <label>发布日期<input type="date" id="traffic-date" max="${today}" value="${esc(selectedDay)}"></label>
+    </div>
+    <p class="note" data-traffic-summary>${selectedDay?`${esc(selectedDay)}（北京时间）`:'全部历史'} · 已入库 ${works.length} 篇，有${trafficSort==='views'?'浏览量':'点赞数'} ${measured} 篇。${works.length?'按最新采集的累计值排序。':''}</p>
+    ${works.length?`
       <div class="tw"><table><thead><tr><th scope="col" class="n">排名</th><th scope="col">作品</th>
         <th scope="col" class="n" aria-sort="${trafficSort==='views'?'descending':'none'}">浏览量</th>
         <th scope="col" class="n" aria-sort="${trafficSort==='likes'?'descending':'none'}">点赞数</th></tr></thead><tbody>${rows}</tbody></table></div>
       ${pages>1?`<div class="work-pagination"><button type="button" class="btn" data-traffic-page="${trafficPage-1}" ${trafficPage===0?'disabled':''}>上一页</button>
         <span class="note">第 ${trafficPage+1} / ${pages} 页</span><button type="button" class="btn" data-traffic-page="${trafficPage+1}" ${trafficPage===pages-1?'disabled':''}>下一页</button></div>`:''}`
-    :'<p class="note">这个账号暂无入库作品。<a class="text-link" href="#/system/x">前往账号与采集</a></p>'}
+    :`<p class="note" data-traffic-empty>${selectedDay?'所选日期暂无已入库的 X 帖子。':'这个账号暂无入库的 X 帖子。'} <a class="text-link" href="#/system/x">前往账号与采集</a></p>`}
   </section>`;
 }
 function vTraffic() {
@@ -82,9 +97,10 @@ function vTraffic() {
   const all = sum(eps, 'views'), it = sum(eps, 'inter'), byP = PL.map(p => ({ p, v: eps.reduce((s, e) => s + ((M(e, p) || {}).views || 0), 0) })).sort((a, b) => b.v - a.v);
   const e = eps.find(x => x.id === pick) || eps[0], rows = PL.map(p => ({ p, m: M(e, p), t: e.tasks.find(t => t.platform === p) })).filter(r => r.m), mx = Math.max(...rows.map(r => r.m.views || 0), 1);
   after = () => { const el = $('#c-line'); if (el) drawLines(el, samplesOf(e)); };
-  return `<div class="h1">数据统计</div><p class="lead">已保存作品的浏览与互动。历史累计包含不同时间的观测。</p>
-  <div class="grid g4">${tile('入库作品累计浏览', fmt(all), `${eps.length} 篇作品合计`)}${tile('累计互动', fmt(it), `互动率 ${pct(it, all, 1)}`)}${tile('平均每篇浏览', fmt(all / eps.length))}${tile('播放最多的平台', PN[byP[0].p], `${fmt(byP[0].v)}，占 ${pct(byP[0].v, all)}`)}</div>
+  return `<div class="h1">数据统计</div>
   ${ranking}
+  <p class="lead">以下为已保存作品的整体数据。历史累计包含不同时间的观测。</p>
+  <div class="grid g4">${tile('入库作品累计浏览', fmt(all), `${eps.length} 篇作品合计`)}${tile('累计互动', fmt(it), `互动率 ${pct(it, all, 1)}`)}${tile('平均每篇浏览', fmt(all / eps.length))}${tile('播放最多的平台', PN[byP[0].p], `${fmt(byP[0].v)}，占 ${pct(byP[0].v, all)}`)}</div>
   ${accountSummaryHTML(O.accountSummaries)}
   <details class="panel traffic-all"><summary>全部作品数据明细（${eps.length} 篇）</summary><p class="note">按作品查看各平台累计浏览，查找作品可前往<a class="text-link" href="#/archive">作品库</a>。</p><div class="tw"><table><thead><tr><th>期</th>${PL.map(p => `<th class="n">${logo(p)}${PN[p]}</th>`).join('')}<th class="n">合计</th><th class="n">互动率</th></tr></thead><tbody>
     ${eps.map(x => { const m2 = Math.max(...PL.map(p => (M(x, p) || {}).views || 0), 1); return `<tr><td><a href="#/ep/${encodeURIComponent(x.id)}" title="${esc(x.name)}">${epc(x)}</a></td>${PL.map(p => { const m = M(x, p); return `<td class="n">${m ? fmt(m.views) : '–'}<span class="cellbar"><i style="width:${m ? (m.views / m2 * 100).toFixed(0) : 0}%"></i></span></td>`; }).join('')}<td class="n"><b>${fmt(x.views)}</b></td><td class="n">${pct(x.inter, x.views, 1)}</td></tr>`; }).join('')}</tbody></table></div></details>
@@ -282,15 +298,24 @@ document.addEventListener('click',async e=>{
     await load();
   }catch(error){toast(error.message);button.disabled=false;}
 });
-document.addEventListener('change', (e) => { if (e.target.id === 'traffic-pick') { pick = e.target.value; render(); } });
+document.addEventListener('change', async e=>{
+  if(e.target.id==='traffic-pick'){pick=e.target.value;await render();return;}
+  if(e.target.id!=='traffic-date'||!e.target.validity.valid)return;
+  trafficDay=e.target.value||'today';
+  trafficPage=0;
+  await render();
+  $('#traffic-date')?.focus({preventScroll:true});
+});
 document.addEventListener('click', async e=>{
-  const button=e.target.closest('[data-traffic-sort],[data-traffic-page]');
+  const button=e.target.closest('[data-traffic-sort],[data-traffic-day],[data-traffic-page]');
   if(!button||button.disabled)return;
-  const sort=button.dataset.trafficSort;
+  const {trafficSort:sort,trafficDay:day}=button.dataset;
   if(sort){trafficSort=sort;trafficPage=0;}
+  else if(day){trafficDay=day;trafficPage=0;}
   else trafficPage=Number(button.dataset.trafficPage);
   await render();
   if(sort)document.querySelector(`[data-traffic-sort="${sort}"]`)?.focus({preventScroll:true});
+  if(day)document.querySelector(`[data-traffic-day="${day}"]`)?.focus({preventScroll:true});
 });
 
 document.addEventListener('submit',e=>{if(e.target.id!=='work-filter')return;e.preventDefault();libraryQuery=$('#work-search').value.trim();libraryPlatform=$('#work-platform').value;libraryPage=0;render();});

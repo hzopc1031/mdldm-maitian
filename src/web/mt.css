@@ -314,12 +314,15 @@ a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var
 /* Comment queue and public reply relationships. */
 .top{flex-wrap:wrap}
 .x-account-section{display:grid;gap:var(--gap);min-width:0;scroll-margin-top:16px}
-.x-account-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
+.x-account-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));align-items:stretch}
 .x-account-section+.system-accounts{margin-top:var(--gap)}
 .traffic-ranking{margin:var(--gap) 0;min-width:0}
 .traffic-ranking .ph{gap:12px;flex-wrap:wrap;margin-bottom:8px}
 .traffic-ranking h2{margin:0;font-size:18px}
 .traffic-ranking h2 small{font-weight:400;color:var(--t2)}
+.traffic-date-controls{display:flex;gap:8px 16px;align-items:center;flex-wrap:wrap;margin:0 0 12px}
+.traffic-date-controls label{display:flex;gap:6px;align-items:center;font-size:13px;color:var(--t2)}
+.traffic-date-controls input{font:inherit;min-height:34px;padding:5px 8px;border:1px solid var(--line2);border-radius:8px;background:var(--card);color:var(--t1)}
 .traffic-ranking>.note{margin:0 0 12px}
 .traffic-ranking .tw{max-height:410px;overflow:auto}
 .traffic-ranking table{table-layout:fixed}

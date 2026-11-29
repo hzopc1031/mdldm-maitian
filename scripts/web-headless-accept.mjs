@@ -46,6 +46,14 @@ const {db,saveObservation}=await import('../src/l1-store.mjs');
 db.prepare('INSERT OR REPLACE INTO meta(key,value) VALUES (?,?)').run('l1:platform-selection',JSON.stringify(['x','xhs','wechat']));
 saveObservation({platform:'x',account:'PeanutPair',captured_at:new Date().toISOString(),source:'isolated-test',followers:42,example:true,
   posts:[{id:'123',text:'隔离浏览器验收样本（假数据）',url:'https://x.com/PeanutPair/status/123',created_at:new Date().toISOString(),views:100}]});
+if(tests.includes('traffic')){
+ const now=new Date();
+ const day=now.toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'});
+ const midnight=Date.parse(day+'T00:00:00+08:00');
+ const post=(id,at,views,likes)=>({id,text:'日期边界样本 '+id,url:'https://x.com/PeanutPair/status/'+id,created_at:new Date(at).toISOString(),views,likes});
+ saveObservation({platform:'x',account:'PeanutPair',captured_at:now.toISOString(),source:'isolated-test',followers:42,example:true,
+  posts:[post('124',midnight-1000,1000,30),post('125',midnight+1000,80,15)]});
+}
 const oldObservation=new Date(Date.now()-2*864e5).toISOString();
 saveObservation({platform:'xhs',account:'TwoPeanuts',captured_at:oldObservation,source:'isolated-test',example:true,
   posts:[{id:'stale-fixture',text:'旧观测（假数据）',created_at:oldObservation,views:12}]});
@@ -180,6 +188,8 @@ function browserChecks(test, image) {
         check(notices[0].innerText.includes('此前登录'),'old notice clearly labeled');check(!notices[0].querySelector('script'),'untrusted notice escaped');
         check(document.querySelector('[data-x-account="default"]').contains(notices[0]),'correct account owns notice');
         const cards=[...document.querySelectorAll('[data-x-account]')];check(cards.length===2&&!cards[1].querySelector('[data-x-login-notice]'),'other account has no leaked notice');
+        const geometry=cards.map(card=>card.getBoundingClientRect());
+        if(geometry[0].top===geometry[1].top)check(Math.abs(geometry[0].bottom-geometry[1].bottom)<1,'adjacent account cards align despite different notice lengths');
         check(document.documentElement.scrollWidth<=document.documentElement.clientWidth+1,'long notice wraps within constrained cards');
         await finish(true,'X原文/时间/历史标记、刷新恢复、转义、账户隔离和长文本换行通过；仅隔离测试数据');return;
       }
@@ -330,6 +340,21 @@ function browserChecks(test, image) {
         else {
           for(const label of ['当日发文累计','当前作品累计','跨日快照增量','未证明全账号完整历史'])check(summary.textContent.includes(label),label);
           check(summary.querySelectorAll('tbody tr').length===9,'three platforms and preserved advanced scopes');
+          const ids=()=>[...document.querySelectorAll('[data-traffic-work]')].map(t=>t.dataset.trafficWork.split(':').at(-1)).join(',');
+          const button=async(name,key,expected)=>{
+            document.querySelector('[data-traffic-'+name+'="'+key+'"]').click();
+            await wait(()=>ids()===expected);
+          };
+          check(document.querySelector('[data-traffic-day="today"]').getAttribute('aria-pressed')==='true','defaults to Beijing today');
+          check(ids()==='123,125','00:00:01 included and previous 23:59:59 excluded');
+          await button('sort','likes','125,123');
+          await button('day','yesterday','124');
+          await button('day','all','124,125,123');
+          const date=document.querySelector('#traffic-date');
+          date.value='2000-01-01';date.dispatchEvent(new Event('change',{bubbles:true}));
+          await wait(()=>!!document.querySelector('[data-traffic-empty]'));
+          await button('day','today','125,123');
+          await button('sort','views','123,125');
         }
         for(const label of ['当日未更新','尚无采集数据','当日已观测'])check(summary.innerText.includes(label),'freshness: '+label);
         check(summary.scrollHeight<=summary.clientHeight+2,'summary not vertically clipped');
