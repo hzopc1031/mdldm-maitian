@@ -304,12 +304,18 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
         if (r.episodeId) db.prepare('UPDATE tasks SET state=?,detail=?,updated_at=? WHERE episode_id=? AND platform=?')
           .run(r.state, r.note, new Date().toISOString(), r.episodeId, r.platform);
       } catch (error) {
-        r.state = 'unknown';
         r.error = redactL1(error.message, secrets);
-        if(error.publicationEvidence){
+        if(error.code==='X_EDITOR_OCCUPIED'){
+          r.state='failed';
+          r.code=error.code;
+          r.evidence={stage:'verify-browser',submitted:false,mayHaveSent:false};
+          r.note='已有 X 编辑页，本次在填写前停止，未发送或存草稿。';
+          Object.assign(operation,{code:r.code,stage:r.evidence.stage,mayHaveSent:false});
+        }else if(error.publicationEvidence){
+          r.state='unknown';
           r.evidence=JSON.parse(redactL1(JSON.stringify(error.publicationEvidence),secrets));
           r.note=r.evidence.submitted===true?'已收到平台发送提示；公开文图和链接尚未核实，请勿重发':'已尝试提交，公开结果尚未核实，请勿重发';
-        }
+        }else r.state='unknown';
       } finally {
         r.finishedAt = new Date().toISOString();
         Object.assign(operation,{finishedAt:r.finishedAt,state:r.state});

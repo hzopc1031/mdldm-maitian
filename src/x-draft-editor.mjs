@@ -187,11 +187,24 @@ function existingXEditor(url) {
   } catch { return false; }
 }
 
+async function closeOwnedXTarget(browser,targetId){
+  const exists=async()=>(await browser.send('Target.getTargets')).targetInfos.some(target=>target.targetId===targetId);
+  if(!await exists())return;
+  const result=await browser.send('Target.closeTarget',{targetId});
+  if(result?.success===false&&await exists())throw Error('关闭本次编辑页未成功');
+  for(let i=0;i<12;i++){
+    if(!await exists())return;
+    await delay(250);
+  }
+  throw Error('本次编辑页仍打开');
+}
+
 // Read the saved draft in a separate window. A stale or unresponsive composer
 // after Save must not be navigated, cleared or submitted a second time.
 export async function verifySavedXDraft(browser,{account,text,imageCount,folder}){
   const {targetId}=await browser.send('Target.createTarget',{url:'about:blank',newWindow:true});
   if(!targetId)throw Error('没有取得草稿核验窗口');
+  let receipt;
   try{
     const {sessionId}=await browser.send('Target.attachToTarget',{targetId,flatten:true});
     if(!sessionId)throw Error('没有取得草稿核验会话');
@@ -254,13 +267,19 @@ export async function verifySavedXDraft(browser,{account,text,imageCount,folder}
     const shot=await send('Page.captureScreenshot',{format:'png'});
     const screenshot=path.join(folder,'x-draft-after.png');
     fs.writeFileSync(screenshot,Buffer.from(shot.data,'base64'));
-    return {...proof,screenshot,checkedAt:new Date().toISOString()};
+    receipt={...proof,screenshot,checkedAt:new Date().toISOString()};
+    return receipt;
   }finally{
-    await browser.send('Target.closeTarget',{targetId}).catch(()=>{});
+    try{
+      await closeOwnedXTarget(browser,targetId);
+      if(receipt)receipt.readerClosed=true;
+    }catch(error){
+      if(receipt)Object.assign(receipt,{readerClosed:false,readerCleanupError:error.message});
+    }
   }
 }
 
-// 只管理本次新建的目标。保留新编辑页及所有旧标签，断开调试连接。
+// 只管理本次新建的目标。留窗或未确认时保留可能有内容的编辑页。
 export async function fillXEditor({ account, profile, port:browserPort=9336, job, folder }, connect = connectDedicatedBrowser, { saveDraft = false, publish = false, waitHuman=humanDelay,publicationWait=ms=>delay(ms),publicationNow=()=>Date.now(),publicationRounds=40 } = {}) {
   if (!/^[A-Za-z0-9_]{1,15}$/.test(account) || !isDedicatedXProfile(profile,browserPort) || browserPort!==9336&&connect===connectDedicatedBrowser || job.submit !== false ||
       !job.content.trim() || job.content.length > 25000 || job.images.length > 4) {
@@ -269,7 +288,7 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
   const evidence = { at: new Date().toISOString(), stage: 'verify-browser', submitted: false };
   const record = () => fs.writeFileSync(path.join(folder, 'x-editor.json'), JSON.stringify(evidence, null, 2));
   record();
-  let browser;
+  let browser, editorTarget, closeEditor=false;
   try {
     browser = await connect(profile);
     const send = (...args) => browser.send(...args);
@@ -281,12 +300,17 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
     const tabs = async () => (await send('Target.getTargets')).targetInfos.filter(target => target.type === 'page');
     const oldTabs = await tabs();
     evidence.existingTabs = oldTabs.length;
-    if (oldTabs.some(target => existingXEditor(target.url))) throw new Error('专用 Chrome 已有 X 编辑页，请本人先核对现稿');
+    if (oldTabs.some(target => existingXEditor(target.url))) {
+      evidence.code='X_EDITOR_OCCUPIED';
+      evidence.mayHaveSent=false;
+      throw Object.assign(Error('专用 Chrome 已有 X 编辑页，本次未填写、未发送；请先核对该页'),{code:evidence.code});
+    }
     const text = job.content.replace(/\r\n?/g, '\n');
     evidence.stage = 'open-new-editor';
     record();
     const { targetId } = await send('Target.createTarget', { url: compose, background: false,newWindow:true });
     if (!targetId || oldTabs.some(target => target.targetId === targetId)) throw new Error('没有确认新建独立 X 标签');
+    editorTarget=targetId;
     evidence.targetId=targetId;record();
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     if (!sessionId) throw new Error('没有确认独立 X 标签调试会话');
@@ -316,6 +340,7 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
     };
     const before = await waitFor(async () => (await identity()) && await view(), '未核实 X 登录身份或唯一编辑框');
     if (!before.empty) throw new Error('新 X 编辑框已有内容或附件，请本人核对，停止填写');
+    closeEditor=true;
     const shot = async (name, clip) => {
       if (!(clip.width > 0 && clip.height > 0)) throw new Error('X 编辑器不在可见区域');
       const result = await command('Page.captureScreenshot', { format: 'png', clip, fromSurface: true });
@@ -326,8 +351,12 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
     evidence.before = await shot('x-editor-before', before.clip);
     evidence.stage = 'fill-text';
     record();
-    if (!await identity() || !await view('focus')) throw new Error('X 账号或空白编辑框已变化');
+    if (!await identity() || !await view('focus')) {
+      closeEditor=false;
+      throw new Error('X 账号或空白编辑框已变化');
+    }
     await waitHuman();
+    closeEditor=false;
     await command('Input.insertText', { text });
     if (job.images.length) {
       const input = await waitFor(() => view('input', false), '未读回完整 X 正文或没有确认空附件区');
@@ -393,6 +422,7 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
             }catch(e){await send('Target.closeTarget',{targetId:readerTarget}).catch(()=>{});throw e;}
           }
         });
+        closeEditor=true;
         return {...proof,editorFilled:true,screenshot:evidence.publicScreenshot||evidence.after};
       }catch(e){e.publicationEvidence={submitted:evidence.submitted,mayHaveSent:evidence.mayHaveSent,submissionIntentAt:evidence.submissionIntentAt,platformFeedback:evidence.platformFeedback,candidateUrls:evidence.candidateUrls,publicVerified:false};throw e;}
     }
@@ -440,12 +470,25 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
       evidence.draftCheckedBy='reopened-draft';
       evidence.draftProof=proof;
       record();
+      closeEditor=true;
       return { submitted: false, editorFilled: true, draftSaved: true, imageCount: after.imageCount, screenshot: proof.screenshot };
     }
     return { submitted: false, editorFilled: true, imageCount: after.imageCount, screenshot: evidence.after };
   } catch(error){
-    evidence.error=error.message;evidence.finishedAt=new Date().toISOString();record();throw error;
+    evidence.error=error.message;throw error;
   } finally {
-    browser?.close();
+    try{
+      if(editorTarget&&closeEditor){
+        try{
+          await closeOwnedXTarget(browser,editorTarget);
+          evidence.editorClosed=true;
+        }catch(error){
+          evidence.editorClosed=false;
+          evidence.editorCleanupError=error.message;
+        }
+      }
+      evidence.finishedAt=new Date().toISOString();
+      record();
+    }finally{browser?.close();}
   }
 }

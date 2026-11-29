@@ -72,3 +72,11 @@ Liu于2026-11-28要求工作台功能逐项实测、留步骤和原始证据。�
 以同一个 Suki 原草稿使用新核验器成功，`textMatches:true`、`imageCount:2`，有完整原图。原执行的超时回执未覆写。本轮用原保存操作和只读复测覆盖了缺陷，最终构建未另发起一条新保存。长文若在草稿列表被截断或同文多条，保留待确认。[原始多余换行](../../evidence/full-acceptance-20261128/suki-multimedia-draft/draft-block-proof.json) · [修复后核验](../../evidence/full-acceptance-20261128/suki-multimedia-draft/production-reader-proof/result.json) · [7组关联回归](../../evidence/full-acceptance-20261128/draft-reader-regression/results.json)。
 
 00:40 最终代码重启 `27716 → 24416`，契约 v4、首页 200，旧零点回执完全相同。最终全部 41 组自动回归通过。调度提交 `a86d35e`，本段草稿修复对应加入此段的 Git 提交。[部署回执](../../evidence/publish-redesign-20261123/maintenance-20261129-004032-454.json) · [调度读回](../../evidence/full-acceptance-20261128/final-delivery-readback.json) · [最终回归](../../evidence/full-acceptance-20261128/selftests-final-draft-reader/results.json)。
+
+## POST-05　X 编辑页遗留导致早摊未发送（2026-11-29 10:33）
+
+07:01 的原稿 `b7dbda84-c32c-4b9f-83e3-d8595a77ac52`，准备 `27d4058d-9fc7-446c-a7f7-fc71317a3259`。原回执为 `unknown`，浏览器证据停在 `verify-browser`，`submitted:false`，无本次编辑目标及提交意图。复核 Suki 路由与现场唯一编辑页，目标 ID 和 PID 与夜间双图验收原窗口相同。核对该页当前空白、原草稿已保存后，只关闭了这个自建目标，其他标签保留。[原失败与现场证据](../../evidence/x-existing-editor-20261129/original-and-targets.json) · [精确关闭回执](../../evidence/x-existing-editor-20261129/old-target-cleanup.json)。
+
+新逻辑在存草稿或发布已经核实后收尾，确认自建编辑页退出。若发现其他编辑页，则在填写前记录 `X_EDITOR_OCCUPIED`、`failed`、`submitted:false`，不关闭既有页面。不确定是否提交或是否保存的记录继续保留。首次回测原草稿仍有全文和双图，但关闭发出后立即查询仍见核验目标；随后再次查询目标已退出。最终逻辑有界查询实际关闭结果。[第一次读回](../../evidence/x-existing-editor-20261129/post-cleanup-draft-proof.json) · [迟后目标状态](../../evidence/x-existing-editor-20261129/reader-close-delayed.json)。
+
+10:38 最终实测，Suki 原草稿正文及两图齐全，核验前后编辑页均为零。隔离回归覆盖既有编辑页阻断、核实草稿或发布后仅关闭自有窗口、关闭失败不覆写已核实结果、发布未知保留。全量 41 组本地回归通过。备份重启 `21892 → 26672`，首页 200、契约 v4、Suki 可选，早摊原状态和操作历史不变。未新建草稿、未补发早摊，成功发帖后的清理走隔离回归。[现场原图](../../evidence/x-existing-editor-20261129/final-live/x-draft-after.png) · [现场前后目标和草稿回执](../../evidence/x-existing-editor-20261129/final-live/result.json) · [回归](../../evidence/x-existing-editor-20261129/final-selftests/results.json) · [维护回执](../../evidence/publish-redesign-20261123/maintenance-20261129-103847-944.json) · [正式读回](../../evidence/x-existing-editor-20261129/final-readback.json)。
