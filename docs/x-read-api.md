@@ -31,10 +31,20 @@ curl -sS -H "Origin: $base" -H 'Content-Type: application/json' \
 }
 ```
 
+`feed` 和 `metrics` 使用相同的 `accountId` 与 `actor`。其余字段分别如下。
+
+```json
+{"source":"search_latest","query":"AI lang:zh","limit":15,"blueVerifiedOnly":true,"lang":"zh"}
+```
+
+```json
+{"includeProfile":true,"postUrls":["https://x.com/sukicode/status/2126724588638011527"]}
+```
+
 ## 回执
 
 - 读取成功返回 `ok`、`accountId`、`handle` 及 `sampledAt`。回复结果在 `posts[].replies`。回执给出 `rootUrl`、`commentUrl`、`parentUrl`、`authorHandle`、`authorName`、`isBlueVerified`、`content`、`createdAt`、`isSelf` 和 `alreadyRepliedByAccount`。逐条核对评论详情页的原帖和直接父对象。只返回关系已证实的评论，无法核实的条数在原帖的 `unresolved`。按采样内的可见时间降序排序。
-- 信息流结果在 `posts`。每条有 `url`、作者、蓝 V、正文、`createdAt`、`metrics`、`hasMedia`、`isRetweet`、`isReply` 和 `alreadyRepliedByAccount`。正文为页面可见纯文本，有“显示更多”时 `isTruncated` 为真。蓝色徽章只取渲染证据，无法识别时为 `null`。这是时间线或搜索结果的有限样本，`scanned` 是采样的可见帖数。结果按发布时间降序。
+- 信息流结果在 `posts`。每条有 `url`、作者、蓝 V、正文、`createdAt`、`metrics`、`hasMedia`、`isRetweet`、`isReply` 和 `alreadyRepliedByAccount`。正文为页面可见纯文本，有“显示更多”时 `isTruncated` 为真。蓝色徽章只取渲染证据，无法识别时为 `null`。这是时间线或搜索结果的有限样本，`scanned` 是采样的可见帖数。结果按发布时间降序。调用方可用公开名单缩小博主范围，再根据正文和互动指标选帖。
 - 两类结果的回复判断仅基于可见证据。确认本账号的直接回复时报 `true`，页面明确显示零回复时报 `false`，其余为 `null`。发评论时仍使用原有 `/api/comments` 的独立发送与去重流程。回复评论使用 `rootUrl` 为原帖、`targetUrl` 为 `commentUrl`。评论主帖时两个字段用同一个帖子 `url`。
 - 指标的 `profile` 有 `handle`、`followers`、`following`、`postsCount`、`isBlueVerified`。每个 `posts` 条目有 `url`、`createdAt`、`views`、`likes`、`replies`、`reposts`、`quotes` 和 `bookmarks`。显示不到的值为 `null`，完整数优先于页面缩写。网页显示缩写时按其精度换算。
 
