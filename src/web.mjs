@@ -425,7 +425,7 @@ export async function handle(req, res) {
         if(a.type==='fill')return send(res,202,{ok:true,post:posts.fill(a.id,a.platform,a.actor,a.mode,a.accountId)});
       }
       return send(res,404,{code:'NOT_FOUND',error:'接口或动作不存在'});
-    }catch(e){return send(res,e.code==='NOT_FOUND'?404:e.code==='BUSY'?409:400,{code:e.code??'PREP_FAILED',error:redactL1(e.message,[W.key,W.widgetToken])});}
+    }catch(e){return send(res,e.code==='NOT_FOUND'?404:['BUSY','DUPLICATE_CONTENT'].includes(e.code)?409:400,{code:e.code??'PREP_FAILED',error:redactL1(e.message,[W.key,W.widgetToken])});}
   }
   if (u.pathname === '/api/prep/record' && req.method === 'GET') {
     try { return send(res,200,{ok:true,record:ageReview.forRecords([prep.get(u.searchParams.get('id'))])[0]}); }

@@ -11,6 +11,7 @@ import {prepColumn,initPrepColumns,readPrepColumns} from './prep-columns.mjs';
 import {platforms,validateEdition,platformRules} from './platform-rules.mjs';
 import {accountId,xAccountConfig} from './x-accounts.mjs';
 import {l1Account} from './l1-account.mjs';
+import {earlierXPreparation, preparationForPost, duplicateContentMessage} from './prep-owner.mjs';
 const fields=['title','content','images','cover','topics','video','digest','caption','author','imagePositions','promotionReview'];
 const locked=['running','unknown','awaiting_user','draft_saved','published','submitted','already_exists','failed'];
 const fail=(code,message)=>{throw Object.assign(Error(message),{code});};
@@ -53,7 +54,7 @@ export function createPostService({db,home,config,prep,canUseXAccount=()=>false,
   const all=()=>db.prepare('SELECT record FROM publish_posts ORDER BY rowid DESC LIMIT 50').all().map(row=>JSON.parse(row.record));
   for(const {record} of db.prepare("SELECT record FROM publish_posts WHERE json_extract(record,'$.generation.state')='running'").all()){const r=JSON.parse(record);r.generation={...r.generation,state:'failed',code:'INTERRUPTED',error:'服务重启，改稿未完成，原稿保留'};save(r);}
   const actor=value=>value===undefined?null:normalizePrepAgent(value);
-  const view=r=>({...r,column:r.column??null,scheduledAt:r.scheduledAt??null,note:r.note??null,editions:Object.fromEntries(platforms.map(p=>{const e=r.editions[p],record=e.preparationId?prep.get(e.preparationId):null;return[p,{...e,validation:validateEdition(p,e,config),state:record?.state??'editing',record}]}))});
+  const view=r=>({...r,column:r.column??null,scheduledAt:r.scheduledAt??null,note:r.note??null,editions:Object.fromEntries(platforms.map(p=>{const e=r.editions[p],record=e.preparationId?preparationForPost(r,p,prep.get(e.preparationId)):null;return[p,{...e,validation:validateEdition(p,e,config),state:record?.state??'editing',record}]}))});
   const get=id=>view(raw(id));
   const busy=()=>!!db.prepare("SELECT 1 FROM publish_posts WHERE json_extract(record,'$.generation.state')='running'").get();
   function unlocked(r,p){if(r.generation?.state==='running')fail('BUSY','正在生成版本，请稍候');const id=r.editions[p]?.preparationId;if(id&&locked.includes(prep.get(id).state))fail('EDITION_LOCKED','此版已填写或结果未确认，禁止改稿或重跑；先人工核对原平台');}
@@ -113,7 +114,7 @@ export function createPostService({db,home,config,prep,canUseXAccount=()=>false,
       const folder=path.join(home,'data','publish-posts',id,p),{video,imagePositions,...input}=edition;
       if(p==='xhs'&&input.cover){input.images=[input.cover,...input.images.filter(f=>f!==input.cover)];}
       const rich=p==='wechat'?wechatEditionJob(edition,folder):{};
-      const record=prep.create({...input,...rich,platform:p,...(p==='x'&&r.accountId?{accountId:r.accountId}:{}),test:/^【测试/.test(r.master.title)});edition.preparationId=record.id;save(r);
+      const record=prep.create({...input,...rich,platform:p,...(p==='x'&&r.accountId?{accountId:r.accountId}:{}),test:/^【测试/.test(r.master.title)},{rejectContentReuse:p==='x'});edition.preparationId=record.id;save(r);
     }
     if(p!=='x')prep.start(edition.preparationId,'check',caller);
     return {post:get(id),validation};
@@ -130,6 +131,7 @@ export function createPostService({db,home,config,prep,canUseXAccount=()=>false,
   function fill(id,p,caller,mode,selectedAccountId) {
     if(!['draft','publish'].includes(mode))fail('INVALID_INPUT','mode 必填，只能是 draft（存草稿箱）或 publish（直接发布）');
     const r=raw(id),e=r.editions[p];if(!e)fail('NOT_FOUND','平台不存在');if(!e?.preparationId)fail('CHECK_REQUIRED','请先检查平台版本');const validation=validateEdition(p,e,config);if(!validation.ok)fail('VALIDATION_FAILED','平台版本校验未通过');
+    if(p==='x'&&earlierXPreparation(r,p,prep.get(e.preparationId)))fail('DUPLICATE_CONTENT',duplicateContentMessage);
     prep.start(e.preparationId,mode, caller,undefined,selectedAccountId);return get(id);
   }
   return {create,meta,get,list:()=>all().map(view),update,generate,check,fill,selectXAccount,busy,

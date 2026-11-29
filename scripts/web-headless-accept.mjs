@@ -216,7 +216,16 @@ function browserChecks(test, image) {
           shell.querySelector('[contenteditable]').innerText='existing draft';check(dom.commentComposer('200','other','PeanutPair','exact body','focus',snapshot)===null,'nonempty draft preserved');
           shell.querySelector('[contenteditable]').innerText='exact body';check(dom.commentComposer('200','other','PeanutPair','exact body','read',snapshot).ready,'unlinked preview checked during readback');
           shell.querySelector('button').onclick=()=>submitted++;preview.querySelector('[data-testid="tweetText"]').innerText='changed target';check(dom.commentComposer('200','other','PeanutPair','exact body','submit',snapshot)===null&&submitted===1,'changed preview prevents submit');
-          preview.querySelector('[data-testid="tweetText"]').innerText='target';check(dom.commentComposer('200','other','PeanutPair','exact body','submit',snapshot)===true&&submitted===2,'verified nested composer submits once in fixture');fixture.remove();
+          preview.querySelector('[data-testid="tweetText"]').innerText='target';check(dom.commentComposer('200','other','PeanutPair','exact body','submit',snapshot)===true&&submitted===2,'verified nested composer submits once in fixture');
+          const inner=shell.querySelector('#delayed-editor');
+          inner.setAttribute('role','dialog');
+          inner.append(shell.querySelector('button'));
+          inner.querySelector('[contenteditable]').innerText='';
+          check(dom.commentComposer('200','other','PeanutPair','exact body','focus',snapshot)===true,'outer preview beside inner editor verified');
+          preview.querySelector('[data-testid="tweetText"]').innerText='wrong outer preview';
+          check(dom.commentComposer('200','other','PeanutPair','exact body','diagnose',snapshot).reason==='target_preview_unverified','specific rejection reason recorded');
+          check(dom.commentComposer('200','other','PeanutPair','exact body','focus',snapshot)===null,'wrong outer preview still blocks focus');
+          fixture.remove();
           document.querySelector('[data-comment-cancel]').click();await wait(()=>!document.querySelector('[data-comment-cancel]'));
           const select=document.querySelector('[data-comment-state]');select.value='unknown';select.dispatchEvent(new Event('change',{bubbles:true}));await wait(()=>document.querySelectorAll('[data-comment-record]').length===1);check(document.body.innerText.includes('未知结果样本'),'state filter');
           sessionStorage.setItem('qa-comments-done','1');location.reload();return;

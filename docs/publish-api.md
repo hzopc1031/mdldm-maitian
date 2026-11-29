@@ -6,6 +6,8 @@
 
 建稿（`type:create`）必须同时带 `column`、`scheduledAt`、`actor` 三项：栏目由平台定义，AI读取当次契约的 `columns` 后按内容主旨精确选择其中一个name，不允许未定义名称；定时时间是带时区的 ISO 时间且必须晚于当前时间；AI 来源上报 `runtime` 与会话编号。定时只记录计划发布时间，供状态页展示，**不会自动填写或发布**。`note`（备注）可选，最多 500 字、可换行，只本地保存并显示在状态页。建稿后可用 `type:meta` 单独改栏目、定时或备注。
 
+新 X 原稿检查若与既有准备记录内容重复，返回 `409 DUPLICATE_CONTENT`，本稿未提交。旧稿件若曾错误关联较早的准备记录，稿件视图返回 `failed`、`record.evidence.submitted:false` 和 `record.duplicateOf`。较早准备记录在它自己的接口中保留原回执。
+
 2026-11-27 X多账户：contract.xAccounts为全部账户，xPublishAccounts只含已确认登录账户。发布页每份可执行原稿提供必选下拉框及「存X草稿」「发布到X」；未登录账号不能选，空选择不能提交。原稿未创建X准备记录前，可用`type:select-x-account,id,accountId`显式选目标；已有准备记录目标固定。`type:fill,platform:x`必须额外传`accountId`，后台再次校验登录状态及目标一致性，再由浏览器核验实际可见账号；不传不默认到原账户。建稿及旧交稿缺省账户仍兼容default，本条优先于旧的X执行例子。
 
 栏目初始为AI热点新闻、AI实战详解、AI工具分享。工具分享包含GitHub项目、Skill、工具和插件介绍；完整教程及排错过程归实战。栏目保存到本地publish_columns表，页面可新建、修改名称/说明，改名同步所有相关记录，重启后保持；未来名单以接口为准，不写死三项。旧单平台交稿也读取动态名单。历史两栏目整理见[前次记录](columns-20261124.md)。

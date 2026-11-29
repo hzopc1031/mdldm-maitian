@@ -115,7 +115,18 @@ export async function executeXComment(task,{folder,beforeSubmit,onStage=()=>{},o
   const oldIds=new Set(initial.cards.map(c=>c.id)),oldToasts=new Set(initial.toastUrls);
   if(!await page.evaluate(openCommentTarget,task.target.id,task.target.handle))throw Error('未找到指定对象自己的唯一回复按钮');
   const args=[task.target.id,task.target.handle,task.account,task.content];
-  await until(()=>page.evaluate(commentComposer,...args,'focus',target),'未核实空白回复框及其目标上下文');
+  if(!await (async()=>{
+   for(let i=0;i<20;i++){
+    if(await page.evaluate(commentComposer,...args,'focus',target))return true;
+    await wait(300);
+   }
+   return false;
+  })()){
+   const diagnostic=await page.evaluate(commentComposer,...args,'diagnose',target).catch(()=>null);
+   const reasons={account_menu_missing:'账号菜单不可见',account_mismatch:'账号不符',multiple_editors:'出现多个编辑框',editor_missing:'未找到可见编辑框',composer_busy_or_blocked:'回复框加载中、有附件或平台提示',target_link_mismatch:'回复预览的原帖链接不符',target_snapshot_invalid:'原帖快照不足',target_preview_unverified:'回复预览未通过核验',target_preview_missing:'未找到回复预览',background_target_unverified:'背景原帖未通过核验',existing_draft:'回复框已有内容',focus_not_confirmed:'空白回复框未取得焦点'};
+   const message=Object.hasOwn(reasons,diagnostic?.reason)?reasons[diagnostic.reason]:'未取得可核实的界面状态';
+   throw Object.assign(Error('未核实空白回复框及其目标上下文：'+message),{code:'X_REPLY_COMPOSER_UNVERIFIED'});
+  }
   onStage('writing');await page.type(task.content);
   await until(async()=>{const v=await page.evaluate(commentComposer,...args,'read',target);return v?.ready;},'未读回完整评论正文或发送控件不可用');
   await identity();await page.screenshot(path.join(folder,'before.png'));

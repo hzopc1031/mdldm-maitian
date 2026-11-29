@@ -13,6 +13,7 @@ import { fillXEditor, isDedicatedXProfile } from './x-draft-editor.mjs';
 import { normalizePrepAgent } from './prep-agent.mjs';
 import {prepColumn,initPrepColumns,readPrepColumns} from './prep-columns.mjs';
 import { finishXhsDraft } from './prep-xhs-draft.mjs';
+import {duplicateContentMessage} from './prep-owner.mjs';
 import {validateEdition,xEditionText} from './platform-rules.mjs';
 import {wechatRichJob} from './prep-wechat.mjs';
 import {skillText,skillError,stderrTail} from './prep-skill-errors.mjs';
@@ -212,7 +213,7 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
     save(record);
     return record;
   }
-  function create(input) {
+  function create(input, { rejectContentReuse = false } = {}) {
     if (db.prepare("SELECT 1 FROM publish_preparations WHERE json_extract(record,'$.state')='running'").get()) throw new Error('已有准备操作在运行');
     const scoped=input?.platform==='x'?xAccountConfig(config,input.accountId||'default',db):config;
     if(input?.platform==='x'&&input.accountId&&input.accountId!=='default')l1Account(scoped,'x');
@@ -227,6 +228,9 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
       : db.prepare("SELECT record FROM publish_preparations WHERE json_extract(record,'$.contentDigest')=? AND json_extract(record,'$.source') IS NULL").get(contentDigest);
     if (same) {
       const record = JSON.parse(same.record);
+      if (rejectContentReuse && !source) {
+        throw Object.assign(Error(duplicateContentMessage+'（准备记录 '+record.id+'）'), { code: 'DUPLICATE_CONTENT' });
+      }
       if (source && record.contentDigest !== contentDigest) {
         throw new Error('同一运行编号已收过不同稿件，请检查任务编号');
       }
