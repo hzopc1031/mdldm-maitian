@@ -38,7 +38,7 @@ Liu于2026-11-28要求工作台功能逐项实测、留步骤和原始证据。�
 | ACC-02 | 新增槽、显示原生登录窗口、确认/取消、身份冲突 | **隔离 Chrome 通过；本轮无新账号完成平台认证** | [隔离场景](../../evidence/full-acceptance-20261128/desktop-current/results.json)、[实际空白窗口日志](../../evidence/full-acceptance-20261128/browser-retest-workbench-scheduler/results.json) |
 | COLM-01 | 新增栏目、改名、调整窗口、刷新，再验证重复名与无效输入 | **隔离 Chrome / HTTP 通过** | [桌面截图/写入次数](../../evidence/full-acceptance-20261128/desktop-current/results.json)、[窄屏](../../evidence/full-acceptance-20261128/narrow-current/results.json)、[校验](../../evidence/full-acceptance-20261128/selftests-workbench-scheduler/prep-columns-selftest.mjs.log) |
 | POST-01 | 建稿→生成→检查→ZIP→两号图文草稿 | **生成与导出真实通过。Peanut 填写读回通过、未保存；Suki 已保存，修复后的核验器重开原稿读回全文和两图。原任务回执保留。** | [生成回执](../../evidence/full-acceptance-20261128/manuscript/results.json)、[Peanut单图](../../evidence/full-acceptance-20261128/manuscript/draft-record.json)、[Suki核验器回执](../../evidence/full-acceptance-20261128/suki-multimedia-draft/production-reader-proof/result.json)、[重开原图](../../evidence/full-acceptance-20261128/suki-multimedia-draft/production-reader-proof/x-draft-after.png) |
-| POST-02 | X发帖最终提交、公开作者/全文/配图/时间核验 | 待验收 | 本轮不以历史已发记录或模拟发送冒充新实发；需具体测试稿和当次提交授权 |
+| POST-02 | X发帖最终提交、公开作者/全文/配图/时间核验 | **Suki 纯文正式发布通过**。新一轮 Peanut 实发、配图实发和评论另验 | [公开帖](https://x.com/sukicode/status/2126869750328484060)、[原始截图](../../evidence/x-live-publish-20261129/x-publication-verified.png)、[正式回执](../../evidence/x-live-publish-20261129/verified-summary.json) |
 | POST-03 | 小红书图文填写/最终提交 | 待本人条件 | 专用账户当前未核实登录，最终提交须具体稿件授权 |
 | POST-04 | 公众号图文存草稿与读回 | 待本人条件 | 仅存草稿；专用账户当前未核实登录 |
 | COM-01 | 复制AI指令、选账户、核对原帖和评论目标、状态及错误 | **正式复制通过，评论入队在隔离服务通过** | [剪贴板读回](../../evidence/full-acceptance-20261128/live-extras/results.json)、[评论回归](../../evidence/full-acceptance-20261128/selftests-workbench-scheduler/comments-selftest.mjs.log) |
@@ -55,7 +55,7 @@ Liu于2026-11-28要求工作台功能逐项实测、留步骤和原始证据。�
 - 正式界面使用本机 `http://127.0.0.1:8787`。打开相应页面，按表内步骤操作。查看 [生产 UI 结果](../../evidence/full-acceptance-20261128/live-ui/results.json) 中的 `at`、`path`、`width`、`last`、`history` 和 `screenshot`。截图为对应检查时 Chrome 输出的原始 PNG。23:49 前后的采集修复基线为 `12d1a91`，草稿的两次尝试分别使用修复前和选择器修复后的编辑器。后端零点补采使用 00:26:58 的服务部署。
 - 隔离页面使用全新临时数据库和 Chrome。对照 [桌面结果](../../evidence/full-acceptance-20261128/desktop-current/results.json) 和 [窄屏结果](../../evidence/full-acceptance-20261128/narrow-current/results.json) 的同名测试记录，每条有截图和断言说明。18 个场景覆盖入口和鉴权、总览、定时状态、统计、发布、栏目、账号、评论。该批运行基于采集修复版本，定时结果行是迁移前方案。真正的 390 宽度见正式页面记录。
 - Peanut 的旧编辑器图文读回在同标签通过，保存没有执行。Suki 最初在保存阶段 `Runtime.evaluate` 超时，独立打开 `/home` 一度停留在 X 加载页，指定主框架后仍无正文。00:32 后复核已登录 `@sukicode`，草稿箱里找到唯一全文一致记录，重开看到 180×180 和 512×512 两图均载入。重开时旧正文读取器仍返回不匹配，保留原检测失败及页面原图。结论是平台草稿已保存、麦田误报待确认，底层超时原因仍未查明，原回执未改、没有重试保存。[首次主框架读回](../../evidence/full-acceptance-20261128/suki-multimedia-draft/execution-contexts.json) · [列表全文](../../evidence/full-acceptance-20261128/suki-multimedia-draft/saved-list-retest.json) · [重开检测](../../evidence/full-acceptance-20261128/suki-multimedia-draft/original-draft-proof.json)。
-- 真实公开发帖和评论本轮未发。历史回执可作为前次测试证据，不能算本轮重复测试通过。下次公开发送需明确本次稿件或评论内容、账号和目标；XHS、公众号及其他平台先完成专用账户核验。旧 `unknown` 记录不得重试。
+- 夜间批次未新增公开帖或评论。11/29 上午的 Suki 正式发帖见下方 POST-02 补验。评论和其他平台仍按表中条件确认。旧 `unknown` 记录不得重试。
 
 ## 麦田后台定时复测（2026-11-29，北京时间）
 
@@ -80,3 +80,11 @@ Liu于2026-11-28要求工作台功能逐项实测、留步骤和原始证据。�
 新逻辑在存草稿或发布已经核实后收尾，确认自建编辑页退出。若发现其他编辑页，则在填写前记录 `X_EDITOR_OCCUPIED`、`failed`、`submitted:false`，不关闭既有页面。不确定是否提交或是否保存的记录继续保留。首次回测原草稿仍有全文和双图，但关闭发出后立即查询仍见核验目标；随后再次查询目标已退出。最终逻辑有界查询实际关闭结果。[第一次读回](../../evidence/x-existing-editor-20261129/post-cleanup-draft-proof.json) · [迟后目标状态](../../evidence/x-existing-editor-20261129/reader-close-delayed.json)。
 
 10:38 最终实测，Suki 原草稿正文及两图齐全，核验前后编辑页均为零。隔离回归覆盖既有编辑页阻断、核实草稿或发布后仅关闭自有窗口、关闭失败不覆写已核实结果、发布未知保留。全量 41 组本地回归通过。备份重启 `21892 → 26672`，首页 200、契约 v4、Suki 可选，早摊原状态和操作历史不变。未新建草稿、未补发早摊，成功发帖后的清理走隔离回归。[现场原图](../../evidence/x-existing-editor-20261129/final-live/x-draft-after.png) · [现场前后目标和草稿回执](../../evidence/x-existing-editor-20261129/final-live/result.json) · [回归](../../evidence/x-existing-editor-20261129/final-selftests/results.json) · [维护回执](../../evidence/publish-redesign-20261123/maintenance-20261129-103847-944.json) · [正式读回](../../evidence/x-existing-editor-20261129/final-readback.json)。
+
+## POST-02 补验　Suki 正式发布（2026-11-29 10:43–10:44）
+
+Liu 明确授权公开发一条实测。使用生产麦田 `5eb59a5`，等待既有评论任务结束后，选 `@sukicode` 与「日常水贴」，建新稿、校验通过，再经 `/api/prep/posts` 调用一次 `fill(mode:publish)`。原稿 `a644d688-4887-4945-8a1d-33ca82d61ffb`，准备 `3ce05226-5f22-4cfc-be27-46a640df20d4`。本轮为纯文字。未沿用未发早摊。
+
+10:43:43 接收 HTTP 202，随后真实点击 X 发布，10:43:58 读到 X 发送提示，10:44:01 在公开帖详情读回作者、全文、时间与实际链接。10:44:02 麦田最终为 `published`，只一次发布操作，`publicVerified:true`、`editorClosed:true`、`existingTabsPreserved:true`。人工查看原始截图也核对到 @sukicode 和完整正文「周日早上，手机先放一边。出门买份热乎的早餐，顺路走一走。」这次验证覆盖公开发帖及成功后关闭编辑页；不计作有图、第二账号或评论实发。
+
+[公开帖](https://x.com/sukicode/status/2126869750328484060) · [原始截图](../../evidence/x-live-publish-20261129/x-publication-verified.png) · [提交意图](../../evidence/x-live-publish-20261129/publish-intent.json) · [原HTTP回执](../../evidence/x-live-publish-20261129/publish-response.json) · [最终记录](../../evidence/x-live-publish-20261129/final-record.json) · [编辑器读回](../../evidence/x-live-publish-20261129/editor-evidence.json)。
