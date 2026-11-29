@@ -2,6 +2,8 @@
 
 18787 的 Seawake 小红书采用专用接口。交稿、定时、撤回核对及只读采集见 [Gemini Neon 小红书交接](xhs-gemini-handoff.md)。
 
+本机 X 独立账号可用 `/api/x-read/*` 读原帖评论、信息流、主页和指定帖指标。见 [X 多账户只读接口](x-read-api.md)。
+
 2026-11-23，按 Liu 11:33 的批准方案及 11:37 补充实现。只使用本机 HTTP；不新建 skill，不改 skill 索引。监听 `127.0.0.1:8787`。沿用 Host、loopback、Origin、Fetch Metadata 和转发头校验；新接口即使在启用口令的模式也只允许本机直连。POST 必须带 `Origin: http://127.0.0.1:8787`。不要传网页口令、Cookie、token 或平台凭据。
 
 所有 JSON 是 UTF-8。POST 的顶层只接受 `type,id,platform,platforms,input,actor,column,scheduledAt,note,mode,assignments,accountId`。accountId用于create、select-x-account及X fill明确目标；已有准备记录不能换号。顶层 `publish`/`submit` 动作仍拒绝；平台动作由 `fill` 的必填 `mode` 决定：`draft` 存草稿、`publish` 直接发布（仅 X、小红书）。公众号只能存草稿，不发表、不群发。

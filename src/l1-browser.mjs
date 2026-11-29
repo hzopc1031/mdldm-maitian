@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
 import os from 'node:os';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { home } from './l1-config.mjs';
 import { l1Account } from './l1-account.mjs';
@@ -48,16 +48,42 @@ export async function assertFree(port) {
     server.listen({ host: '127.0.0.1', port, exclusive: true }, () => server.close(resolve));
   });
 }
-export async function withL1Browser(config, fn, platform = 'xhs') {
+function loopbackBrowserPid(port) {
+  if (process.platform === 'win32') {
+    const powershell = path.join(process.env.SystemRoot || 'C:/Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe');
+    const query = `$s=@(Get-NetTCPConnection -State Listen -LocalPort ${port}); if($s.Count -ne 1 -or $s[0].LocalAddress -ne '127.0.0.1'){exit 1}; $s[0].OwningProcess`;
+    const result = execFileSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', query], { encoding: 'utf8', timeout: 4500 }).trim();
+    if (/^\d+$/.test(result)) return Number(result);
+  } else {
+    const result = execFileSync(process.platform === 'darwin' ? '/usr/sbin/lsof' : 'lsof',
+      ['-nP', '-iTCP:' + port, '-sTCP:LISTEN', '-Fpn'], { encoding: 'utf8', timeout: 3500 }).trim().split('\n');
+    const owners = result.filter(row => /^p\d+$/.test(row));
+    if (owners.length === 1 && result.filter(row => row.startsWith('n')).join() === 'n127.0.0.1:' + port) {
+      return Number(owners[0].slice(1));
+    }
+  }
+  throw new Error('X 专用浏览器监听归属未确认');
+}
+export async function withL1Browser(config, fn, platform = 'xhs', { xReadOnly = false } = {}) {
   const { profile, port, binary } = browserSettings(config, platform);
-  await assertFree(port);
+  if (xReadOnly && (platform !== 'x' || !config._xAccountRoute?.handle)) throw new Error('只读 X 需要已绑定的独立账户');
+  let existingPid;
+  try { await assertFree(port); }
+  catch (error) {
+    if (!xReadOnly) throw error;
+    existingPid = loopbackBrowserPid(port);
+  }
   fs.mkdirSync(profile, { recursive: true });
+  if (xReadOnly && fs.realpathSync(profile) !== path.join(fs.realpathSync(path.dirname(profile)), path.basename(profile))) {
+    throw new Error('X 专用浏览器目录不能是符号链接');
+  }
   reportL1Progress('starting');
-  const child = spawn(binary, [`--user-data-dir=${profile}`, `--remote-debugging-port=${port}`, '--remote-debugging-address=127.0.0.1', '--enable-automation', '--no-first-run', '--no-default-browser-check', '--disable-background-mode', ...(platform==='wechat'?['--restore-last-session']:['--new-window']), ...browserProxyArgs(config,platform), 'about:blank'], { stdio: 'ignore', windowsHide: false });
+  const child = existingPid ? null : spawn(binary, [`--user-data-dir=${profile}`, `--remote-debugging-port=${port}`, '--remote-debugging-address=127.0.0.1', '--enable-automation', '--no-first-run', '--no-default-browser-check', '--disable-background-mode', ...(platform==='wechat'?['--restore-last-session']:['--new-window']), ...browserProxyArgs(config,platform), 'about:blank'], { stdio: 'ignore', windowsHide: false });
+  const pid = existingPid ?? child.pid;
   let launchError, exited = false, ws, seq = 0, session, ownedTarget, verifiedOwner = false, connectionClosed = false, targetClosed = false;
   let cancelled = false, reveal;
-  child.once('error', error => { launchError = error; });
-  child.once('exit', () => { exited = true; rejectPending(); });
+  child?.once('error', error => { launchError = error; });
+  child?.once('exit', () => { exited = true; rejectPending(); });
   const pending = new Map();
   function closedError() { return new Error('专用窗口已关闭，未完成账号确认；请重新点击登录，并等待工作台显示已登录'); }
   function rejectPending() {
@@ -67,7 +93,8 @@ export async function withL1Browser(config, fn, platform = 'xhs') {
     return new Promise((resolve, reject) => {
       if (exited || connectionClosed || ws?.readyState !== WebSocket.OPEN || sessionId && targetClosed) return reject(closedError());
       const id = ++seq;
-      const timer = setTimeout(() => { pending.delete(id); reject(new Error(`CDP 超时：${method}`)); }, method === 'Page.navigate' ? 60000 : 15000);
+      const timer = setTimeout(() => { pending.delete(id); reject(new Error(`CDP 超时：${method}`)); },
+        xReadOnly ? 6500 : method === 'Page.navigate' ? 60000 : 15000);
       pending.set(id, { resolve, reject, timer });
       try { ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })); }
       catch (error) { clearTimeout(timer); pending.delete(id); reject(error); }
@@ -76,10 +103,23 @@ export async function withL1Browser(config, fn, platform = 'xhs') {
   let shutdownPromise;
   const shutdown = () => shutdownPromise ||= closeOwned();
   const closeOwned = async () => {
-    if (verifiedOwner && ws?.readyState === WebSocket.OPEN && !exited) await send('Browser.close').catch(() => {});
+    let reusedTabCleanupFailed = false;
+    if (verifiedOwner && ws?.readyState === WebSocket.OPEN && !exited) {
+      if (child) await send('Browser.close').catch(() => {});
+      else if (ownedTarget && !targetClosed) {
+        const result = await send('Target.closeTarget', {targetId: ownedTarget}).catch(() => null);
+        reusedTabCleanupFailed = result?.success !== true && !targetClosed;
+      }
+    } else if (!child && ownedTarget && !targetClosed) {
+      reusedTabCleanupFailed = true;
+    }
     ws?.close();
     for (const item of pending.values()) { clearTimeout(item.timer); item.reject(new Error('L1 浏览器已关闭')); }
     pending.clear();
+    if (!child) {
+      if (reusedTabCleanupFailed) throw new Error('未能确认本次 X 只读标签已关闭');
+      return;
+    }
     for (let i = 0; !exited && i < 20; i++) await pause(100, 150);
     if (!exited && child.pid) {
       // 不按 Chrome 名称或端口杀进程，仅处理持有的本次子进程。
@@ -110,12 +150,14 @@ export async function withL1Browser(config, fn, platform = 'xhs') {
     for (let i = 0; i < 40; i++) {
       if (launchError) throw launchError;
       if (exited) throw new Error('本次 Chrome 进程提前退出；拒绝复用其他浏览器');
-      try { const response = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(800) }); if (response.ok) { version = await response.json(); break; } } catch { /* 等待本次子进程 */ }
+      try { const response = await fetch(`http://127.0.0.1:${port}/json/version`, { redirect: 'error', signal: AbortSignal.timeout(800) }); if (response.ok) { version = await response.json(); break; } } catch { /* 等待本次子进程 */ }
+      if (existingPid) break;
       await pause(250, 500);
     }
     if (!version) throw new Error('专用 Chrome 启动超时');
     const endpoint = new URL(version.webSocketDebuggerUrl);
-    if (endpoint.hostname !== '127.0.0.1' || Number(endpoint.port) !== port || endpoint.protocol !== 'ws:') throw new Error('调试端点不是预期 loopback');
+    if (endpoint.hostname !== '127.0.0.1' || Number(endpoint.port) !== port || endpoint.protocol !== 'ws:' ||
+        (xReadOnly && (endpoint.username || endpoint.password || endpoint.search || endpoint.hash || !/^\/devtools\/browser\/[a-f0-9-]+$/i.test(endpoint.pathname)))) throw new Error('调试端点不是预期 loopback');
     ws = new WebSocket(endpoint);
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('CDP 连接超时')), 5000);
@@ -138,7 +180,10 @@ export async function withL1Browser(config, fn, platform = 'xhs') {
     ws.onclose = () => { connectionClosed = true; rejectPending(); };
     const command = await send('Browser.getBrowserCommandLine');
     const processes = await send('SystemInfo.getProcessInfo');
-    try { assertBrowserOwner(command.arguments, processes.processInfo, { profile, port }, child.pid); }
+    try {
+      assertBrowserOwner(command.arguments, processes.processInfo, { profile, port }, pid);
+      if (xReadOnly && loopbackBrowserPid(port) !== pid) throw new Error('X 专用浏览器监听归属变化');
+    }
     catch (error) { ws.close(); throw error; }
     verifiedOwner = true;
     if (cancelled) throw new Error('已取消登录');
@@ -164,7 +209,7 @@ export async function withL1Browser(config, fn, platform = 'xhs') {
           const helper = fileURLToPath(new URL('../scripts/show-l1-browser.ps1', import.meta.url));
           const powershell = path.join(process.env.SystemRoot || 'C:/Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe');
           await new Promise((resolve, reject) => {
-            const worker = spawn(powershell, ['-NoProfile', '-NonInteractive', '-File', helper, '-BrowserPid', String(child.pid), '-Profile', profile, '-Port', String(port), '-Binary', binary], { windowsHide: true, stdio: 'ignore' });
+          const worker = spawn(powershell, ['-NoProfile', '-NonInteractive', '-File', helper, '-BrowserPid', String(pid), '-Profile', profile, '-Port', String(port), '-Binary', binary], { windowsHide: true, stdio: 'ignore' });
             const timeout = setTimeout(() => { worker.kill(); reject(new Error('显示登录窗口超时')); }, 10000);
             worker.once('error', error => { clearTimeout(timeout); reject(error); });
             worker.once('exit', code => { clearTimeout(timeout); code === 0 ? resolve() : reject(new Error('显示专用登录窗口失败')); });
@@ -172,10 +217,11 @@ export async function withL1Browser(config, fn, platform = 'xhs') {
         }
       },
       async goto(url) {
-        if (!allowedPage(url, platform, platform==='x'?(config._xAccountRoute?config.l1?.x?.account:l1Account(config,'x')):null)) throw new Error('L1 拒绝非本平台只读页面');
+        const account = platform === 'x' ? (config._xAccountRoute ? config.l1?.x?.account : l1Account(config,'x')) : null;
+        if (!(xReadOnly ? allowedXReadPage(url, account) : allowedPage(url, platform, account))) throw new Error('L1 拒绝非本平台只读页面');
         const result = await send('Page.navigate', { url }, session);
         if (result.errorText) throw new Error(result.errorText);
-        await pause(5000, 7000);
+        if (!xReadOnly) await pause(5000, 7000);
       },
       async evaluate(fn, ...args) {
         const result = await send('Runtime.evaluate', { expression: `(${fn.toString()})(...${JSON.stringify(args)})`, returnByValue: true, awaitPromise: true }, session);
@@ -192,12 +238,24 @@ export async function withL1Browser(config, fn, platform = 'xhs') {
     };
     reveal = () => page.bringToFront();
     reportL1Progress('browser_ready');
-    // Publication adapter receives only this freshly started, ownership-verified browser.
-    return await fn(page, {pid:child.pid,send,close(){}});
+    return await fn(page, {pid,send,close(){}});
   } catch (error) {
     if (cancelled) throw new Error('已取消登录，本次未采集数据');
     throw error;
   } finally { process.removeListener('SIGINT', interrupt); process.removeListener('SIGTERM', interrupt); process.removeListener('message', onControl); process.channel?.unref(); await shutdown(); }
+}
+export function allowedXReadPage(value, account) {
+  if (typeof value !== 'string' || !value.startsWith('https://x.com/') || value.includes('#')) return false;
+  let url;
+  try { url = new URL(value); } catch { return false; }
+  if (url.origin !== 'https://x.com' || url.username || url.password || url.hash) return false;
+  if (url.pathname === '/search') {
+    const parameters = [...url.searchParams.keys()];
+    return parameters.length === 3 && new Set(parameters).size === 3 &&
+      !!url.searchParams.get('q') && url.searchParams.get('src') === 'typed_query' && url.searchParams.get('f') === 'live';
+  }
+  return !value.includes('?') && (url.pathname === '/home' || (account && url.pathname.toLowerCase() === '/'+account.toLowerCase()) ||
+    /^\/(?:[A-Za-z0-9_]{1,15}\/status|i\/lists)\/[1-9]\d{0,24}$/.test(url.pathname));
 }
 // Inspect only origin/path of this newly launched, ownership-verified browser.
 // Never extract/store authentication query parameters or attach to an editor.

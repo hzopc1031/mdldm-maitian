@@ -15,6 +15,7 @@ import {createXhsPublishing, xhsPublishingPage} from './xhs-publishing.mjs';
 import {createCommentService} from './comment-service.mjs';
 import {executeXComment,verifyXComment} from './x-comment-executor.mjs';
 import {createCommentsHttp} from './comments-http.mjs';
+import {createXReadHttp} from './x-read-http.mjs';
 import {readPrepStatus} from './prep-status.mjs';
 import {platformRules} from './platform-rules.mjs';
 import {readPrepColumns,managePrepColumn,reclassifyColumns} from './prep-columns.mjs';
@@ -46,10 +47,12 @@ function collectionSchedule() {
 const prep = createPrepService({ db, config, home, root: ROOT, secrets: [W.key, W.widgetToken],canUseXAccount });
 const posts=createPostService({db,home,config,prep,canUseXAccount});
 const xhsPublishing=createXhsPublishing({db,home,root:ROOT,settings:config.publishPrep?.xhs?.localWorkflow,redactor:value=>redactL1(value,[W.key,W.widgetToken])});
-const prepBusy=()=>prep.busy()||xhsPublishing.busy();
+const prepBusy=()=>prep.busy()||xhsPublishing.busy()||xRead.busy();
 
 const comments=createCommentService({db,home,config,secrets:[W.key,W.widgetToken],canUseAccount:canUseXAccount,isExternalBusy:()=>actions.some(a=>!a.done)||prepBusy()||posts.busy(),execute:(r,ctx)=>executeXComment(r,ctx,{config,db}),verify:(r,ctx)=>verifyXComment(r,ctx,{config,db})});
 const commentsHttp=createCommentsHttp({service:comments,accounts:xPublishAccounts,home,send,secrets:[W.key,W.widgetToken]});
+const xRead=createXReadHttp({config,db,home,accounts:xPublishAccounts,send,secrets:[W.key,W.widgetToken],
+  isBusy:()=>actions.some(a=>!a.done)||prepBusy()||comments.busy()||posts.busy()});
 const videoJobs=videoPrefillJobs(db,{redact:value=>redactL1(value,[W.key,W.widgetToken])});
 const videoPublications=videoPrefillPublications(db,videoJobs);
 db.exec(ageSamplingSchema);
@@ -352,7 +355,7 @@ export async function handle(req, res) {
     if (!localRequestAllowed(req)) return send(res,403,{error:'仅允许同源本机直连'});
     if (req.method!=='GET') return send(res,405,{error:'此接口只支持 GET'});
     try {
-      const busy = actions.some(a=>!a.done)||prep.busy()||comments.busy()||posts.busy();
+    const busy = actions.some(a=>!a.done)||prep.busy()||xRead.busy()||comments.busy()||posts.busy();
       const data = xhsPublishing.research(u.searchParams,u.pathname.endsWith('/note'),busy);
       return send(res,data.refreshing?202:200,data);
     } catch (error) {
@@ -365,7 +368,7 @@ export async function handle(req, res) {
     if (req.method!=='GET') return send(res,405,{error:'此接口只支持 GET'});
     try {
       const refresh=u.searchParams.get('refresh')==='1';
-      if (refresh && (actions.some(a=>!a.done)||prep.busy()||comments.busy()||posts.busy()))
+      if (refresh && (actions.some(a=>!a.done)||prep.busy()||xRead.busy()||comments.busy()||posts.busy()))
         return send(res,409,{error:'另一个麦田操作正在运行'});
       const data=xhsPublishing.analytics(u.searchParams);
       return send(res,refresh&&data.refreshing?202:200,data);
@@ -395,6 +398,7 @@ export async function handle(req, res) {
     }
   }
   if(u.pathname==='/api/comments'||u.pathname.startsWith('/api/comments/'))return commentsHttp(req,res,u);
+  if(u.pathname.startsWith('/api/x-read/'))return xRead.handle(req,res,u);
   if (u.pathname === '/api/l1/status' && req.method === 'GET') {
     try{return send(res,200,{platforms:l1Status(u.searchParams.get('accountId')||'default'),xAccounts:listXAccounts(db,config).map(a=>({...a,status:l1Status(a.id).x})),actions:actions.slice(-8).reverse(),comments:{running:comments.busy(),queued:comments.list({limit:1}).counts.queued}});}catch(error){return send(res,400,{error:error.message});}
   }
