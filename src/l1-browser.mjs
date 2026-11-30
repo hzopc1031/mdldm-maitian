@@ -64,7 +64,7 @@ function loopbackBrowserPid(port) {
   }
   throw new Error('X 专用浏览器监听归属未确认');
 }
-export async function withL1Browser(config, fn, platform = 'xhs', { xReadOnly = false } = {}) {
+export async function withL1Browser(config, fn, platform = 'xhs', { xReadOnly = false, xReadProfileHandles = [] } = {}) {
   const { profile, port, binary } = browserSettings(config, platform);
   if (xReadOnly && (platform !== 'x' || !config._xAccountRoute?.handle)) throw new Error('只读 X 需要已绑定的独立账户');
   let existingPid;
@@ -218,7 +218,7 @@ export async function withL1Browser(config, fn, platform = 'xhs', { xReadOnly = 
       },
       async goto(url) {
         const account = platform === 'x' ? (config._xAccountRoute ? config.l1?.x?.account : l1Account(config,'x')) : null;
-        if (!(xReadOnly ? allowedXReadPage(url, account) : allowedPage(url, platform, account))) throw new Error('L1 拒绝非本平台只读页面');
+        if (!(xReadOnly ? allowedXReadPage(url, account, xReadProfileHandles) : allowedPage(url, platform, account))) throw new Error('L1 拒绝非本平台只读页面');
         const result = await send('Page.navigate', { url }, session);
         if (result.errorText) throw new Error(result.errorText);
         if (!xReadOnly) await pause(5000, 7000);
@@ -244,7 +244,7 @@ export async function withL1Browser(config, fn, platform = 'xhs', { xReadOnly = 
     throw error;
   } finally { process.removeListener('SIGINT', interrupt); process.removeListener('SIGTERM', interrupt); process.removeListener('message', onControl); process.channel?.unref(); await shutdown(); }
 }
-export function allowedXReadPage(value, account) {
+export function allowedXReadPage(value, account, profileHandles = []) {
   if (typeof value !== 'string' || !value.startsWith('https://x.com/') || value.includes('#')) return false;
   let url;
   try { url = new URL(value); } catch { return false; }
@@ -255,7 +255,8 @@ export function allowedXReadPage(value, account) {
     return parameters.length === 2 ||
       parameters.length === 3 && url.searchParams.get('f') === 'live';
   }
-  return !value.includes('?') && (url.pathname === '/home' || (account && url.pathname.toLowerCase() === '/'+account.toLowerCase()) ||
+  const profile = /^\/([A-Za-z0-9_]{1,15})$/.exec(url.pathname)?.[1]?.toLowerCase();
+  return !value.includes('?') && (url.pathname === '/home' || (profile && (profile === account?.toLowerCase() || profileHandles.includes(profile))) ||
     /^\/(?:[A-Za-z0-9_]{1,15}\/status|i\/lists)\/[1-9]\d{0,24}$/.test(url.pathname));
 }
 // Inspect only origin/path of this newly launched, ownership-verified browser.

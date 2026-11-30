@@ -21,6 +21,12 @@ const accountId = row.id;
 const rootUrl = 'https://x.com/owner/status/101';
 const publicUrl = 'https://x.com/other/status/102';
 const parse = (op, payload) => normalizeXReadInput(op, { accountId, actor, ...payload });
+const profilesInput = parse('profiles', { handles: ['@Other', 'missing', 'second', 'hidden', 'other'] });
+assert.deepEqual(profilesInput.handles, ['other', 'missing', 'second', 'hidden']);
+assert.equal(parse('profiles',{handles:Array.from({length:10},(_,i)=>'public'+i)}).handles.length,10);
+for (const handles of [[], ['other/likes'], ['https://x.com/other'], ['logout'], ['o ther'], [25], Array(11).fill('other')]) {
+  assert.throws(() => parse('profiles',{handles}),{code:'INVALID_INPUT'});
+}
 assert.throws(() => parse('metrics', { accountId: 'default', includeProfile: true }), { code: 'INVALID_INPUT' });
 assert.throws(() => parse('metrics', { includeProfile: false }), { code: 'INVALID_INPUT' });
 assert.throws(() => parse('post-replies', { postUrls: Array(11).fill(rootUrl) }), { code: 'INVALID_INPUT' });
@@ -40,6 +46,9 @@ assert.equal(allowedXReadPage(topSearch.url, 'owner'), true);
 assert.throws(() => parse('feed', { source: 'search_top', query: '  ' }), { code: 'INVALID_INPUT' });
 assert.equal(allowedXReadPage('https://x.com/i/lists/777', 'owner'), true);
 assert.equal(allowedXReadPage(publicUrl, 'owner'), true);
+assert.equal(allowedXReadPage('https://x.com/Other','owner',profilesInput.handles),true);
+assert.equal(allowedXReadPage('https://x.com/Other?x=1','owner',profilesInput.handles),false);
+assert.equal(allowedXReadPage('https://x.com/unlisted','owner',profilesInput.handles),false);
 for (const url of ['https://x.com.evil.com/home','https://x.com/compose/post','https://x.com/i/flow/login',
   'https://x.com/search?q=abc&src=typed_query&f=top','https://x.com/search?q=abc&src=typed_query&f=live&next=x',
   'https://x.com/search?q=abc&src=typed_query&next=x','https://x.com/search?q=abc&q=def&src=typed_query',
@@ -66,12 +75,12 @@ const homePage = 'https://x.com/home';
 let fault, seen = [];
 const browser = async (_scoped, fn, platform, options) => {
   assert.equal(platform,'x');
-  assert.deepEqual(options,{ xReadOnly: true });
+  assert.equal(options.xReadOnly,true);
   let url = '';
   let searchSnapshots = 0;
   return fn({
-    async goto(target) { url=target; seen.push(url); },
-    async evaluate(evaluate, _handle, source) {
+    async goto(target) { assert.ok(allowedXReadPage(target,'owner',options.xReadProfileHandles)); url=target; seen.push(url); },
+    async evaluate(evaluate, targetHandle, source) {
       if (evaluate === visibleXIdentity) return { url, handle: fault==='wrong'?'wrong':fault==='login'?null:'owner', login:fault==='login' };
       if (evaluate !== xReadView) return false;
       if (source) return { selected:true };
@@ -83,6 +92,12 @@ const browser = async (_scoped, fn, platform, options) => {
         card('other','202',1,29,{conversation:false,language:'zh'}),
         card('someone','203',2,28,{conversation:false,language:'zh',isBlueVerified:null})
       ] };
+      if (options.xReadProfileHandles) {
+        assert.equal(url,'https://x.com/'+targetHandle);
+        if (targetHandle==='missing') return { ...views, unavailable:true };
+        return { ...views, profile: { handle:targetHandle, followers:'2.5K Followers', following:'0 Following',
+          isBlueVerified:targetHandle==='other', isProtected:targetHandle==='hidden' } };
+      }
       if (new URL(url).pathname === '/search') {
         const isLatest = new URL(url).searchParams.get('f') === 'live';
         // Both searches must wait for their own tab, even when another tab already shows cards.
@@ -101,6 +116,15 @@ assert.deepEqual(replies.posts[0].replies.map(r=>[r.commentUrl,r.parentUrl,r.isS
 const metric = await readX('metrics',parse('metrics',{postUrls:[rootUrl],includeProfile:true}),{},'owner',{browser});
 assert.equal(metric.profile.postsCount,4);
 assert.equal(metric.posts[0].replies,1);
+const expectedProfiles = [
+  {handle:'other', followers:2500, following:0, isBlueVerified:true},
+  {handle:'missing', followers:null, following:null, isBlueVerified:null},
+  {handle:'second', followers:2500, following:0, isBlueVerified:false},
+  {handle:'hidden', followers:null, following:null, isBlueVerified:null},
+];
+const profiles = await readX('profiles',profilesInput,{},'owner',{browser});
+assert.deepEqual(profiles.profiles,expectedProfiles);
+assert.deepEqual(seen.slice(-5),[homePage,...profilesInput.handles.map(handle=>'https://x.com/'+handle)]);
 const feed = await readX('feed',parse('feed',{source:'home_for_you',limit:2}),{},'owner',{browser});
 assert.deepEqual(feed.posts.map(p=>p.url),['https://x.com/other/status/202']);
 const list = await readX('feed',parse('feed',{source:'list',listUrl:'https://x.com/i/lists/777',limit:1}),{},'owner',{browser});
@@ -137,6 +161,7 @@ const service=createXReadHttp({db,home,config:{},accounts:()=>[{id:'default',han
     assert.equal(fs.readFileSync(lockPath,'utf8'),String(process.pid));
     if(readError)throw readError;
     if(hold){begin();await blocked;}
+    if (op==='profiles') return readX(op,input,config,handle,{browser});
     return {posts:[],sampledAt:'2026-11-29T00:00:00Z'};
   }});
 const server=http.createServer((req,res)=>void service.handle(req,res,new URL(req.url,'http://local')));
@@ -151,6 +176,9 @@ try {
   assert.deepEqual(contract.accounts,[available]);
   assert.ok(contract.feedSources.includes('search_top'));
   assert.equal(contract.endpoints['post-replies'].method,'POST');
+  assert.deepEqual(contract.endpoints.profiles,{method:'POST',path:'/api/x-read/profiles'});
+  assert.equal(contract.limits.profileHandles,10);
+  assert.equal((await post('profiles',{handles:[]})).status,400);
   assert.equal((await post('metrics',{}, {origin:'https://x.com'})).status,403);
   assert.equal((await post('metrics',{accountId:'x-'+'9'.repeat(24)})).status,409);
   assert.equal((await post('post-replies',{postUrls:[publicUrl]})).status,422);
@@ -162,14 +190,18 @@ try {
   assert.equal(fs.readFileSync(lockPath,'utf8'),'1234');
   fs.unlinkSync(lockPath);
   hold=true;
-  const first=post('metrics',{});
+  const first=post('profiles',{handles:profilesInput.handles});
   await entered;
   assert.equal(service.busy(),true);
   const second=await post('metrics',{});
   assert.equal(second.status,409);
   assert.equal((await second.json()).code,'BUSY');
   release();
-  assert.equal((await first).status,200);
+  const response=await first;
+  assert.equal(response.status,200);
+  const profileResult=await response.json();
+  assert.equal(profileResult.handle,'owner');
+  assert.deepEqual(profileResult.profiles,expectedProfiles);
   assert.equal(service.busy(),false);
   assert.equal(fs.existsSync(lockPath),false);
   readError=xReadError('X_RATE_LIMITED','X 返回访问频次限制',429,true);

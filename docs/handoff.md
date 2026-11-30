@@ -1,3 +1,7 @@
+## 2026-11-30 X 公开主页批量读取
+
+Codex 在独立工作树 `codex/x-read-profiles` 为 X 只读接口增加 `POST /api/x-read/profiles`，沿用现有账户与浏览器互斥。范围包括最多十个公开主页、按账号回传可见指标、接口文档和本机读回验收。
+
 ## 2026-11-30 X 热门搜索
 
 Codex 在独立工作树 `codex/x-search-top` 为 `POST /api/x-read/feed` 增加 `search_top`。新来源原样传递 `query`，核验所选「热门 / Top」标签，按页面顺序返回与 `search_latest` 相同的字段。最新搜索仍裁掉查询两端空白并按发布时间降序返回。[X 只读接口说明](x-read-api.md)

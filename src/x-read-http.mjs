@@ -6,7 +6,7 @@ import { redactL1 } from './l1-web.mjs';
 import { normalizeXReadInput, readX, xReadAccountId, xReadError, xReadLimits, xReadSources } from './x-read.mjs';
 
 const prefix = '/api/x-read/';
-const endpoints = { contract: 'GET', 'post-replies': 'POST', feed: 'POST', metrics: 'POST' };
+const endpoints = { contract: 'GET', 'post-replies': 'POST', feed: 'POST', metrics: 'POST', profiles: 'POST' };
 const busyError = () => xReadError('BUSY', '麦田正在运行发布、评论、登录或采集操作', 409);
 
 export function createXReadHttp({ config, db, home, accounts, isBusy, send, secrets = [], read = readX }) {

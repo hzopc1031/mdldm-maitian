@@ -4,13 +4,15 @@ import { visibleXIdentity, xNumber } from './l1-x-dom.mjs';
 import { normalizePrepAgent } from './prep-agent.mjs';
 import { scrollXRead, xReadView } from './x-read-dom.mjs';
 
-export const xReadLimits = Object.freeze({ postUrls: 10, limitPerPost: 20, feedLimit: 50, queryLength: 200 });
+export const xReadLimits = Object.freeze({ postUrls: 10, limitPerPost: 20, feedLimit: 50, queryLength: 200, profileHandles: 10 });
 export const xReadSources = ['home_for_you', 'home_following', 'search_latest', 'list', 'search_top'];
 export const xReadAccountId = /^x-[a-f0-9]{24}$/;
 export function xReadError(code, message, status = 400, needsAttention = false) {
   return Object.assign(new Error(message), { code, status, needsAttention });
 }
 const invalid = text => { throw xReadError('INVALID_INPUT', text); };
+const reservedProfileRoutes = new Set(['account', 'compose', 'explore', 'home', 'i', 'intent', 'login', 'logout',
+  'messages', 'notifications', 'oauth', 'search', 'settings', 'signup']);
 function range(value, defaultValue, max) {
   if (value === undefined) return defaultValue;
   if (!Number.isInteger(value) || value < 1 || value > max) invalid(`读取数量须在 1–${max} 之间`);
@@ -32,6 +34,7 @@ export function normalizeXReadInput(operation, value) {
     'post-replies': ['postUrls', 'limitPerPost'],
     feed: ['source', 'query', 'listUrl', 'limit', 'blueVerifiedOnly', 'lang'],
     metrics: ['includeProfile', 'postUrls'],
+    profiles: ['handles'],
   }[operation];
   if (!fields || !value || typeof value !== 'object' || Array.isArray(value) ||
       Object.keys(value).some(k => !['accountId', 'actor', ...fields].includes(k))) invalid('X 只读请求字段不正确');
@@ -39,6 +42,17 @@ export function normalizeXReadInput(operation, value) {
   const common = { accountId: value.accountId, actor: normalizePrepAgent(value.actor) };
   if (operation === 'post-replies') return { ...common, postUrls: postList(value.postUrls, true),
     limitPerPost: range(value.limitPerPost, 20, xReadLimits.limitPerPost) };
+  if (operation === 'profiles') {
+    if (!Array.isArray(value.handles) || !value.handles.length || value.handles.length > xReadLimits.profileHandles) {
+      invalid('每次须提供 1–10 个公开 X 用户名');
+    }
+    const handles = value.handles.map(raw => {
+      const handle = typeof raw === 'string' ? raw.trim().replace(/^@/, '').toLowerCase() : '';
+      if (!/^[a-z0-9_]{1,15}$/.test(handle) || reservedProfileRoutes.has(handle)) invalid('handles 须为 X 用户名');
+      return handle;
+    });
+    return { ...common, handles: [...new Set(handles)] };
+  }
   if (operation === 'metrics') {
     if (value.includeProfile !== undefined && typeof value.includeProfile !== 'boolean') invalid('includeProfile 须为布尔值');
     const includeProfile = value.includeProfile ?? true, postUrls = postList(value.postUrls, false);
@@ -107,6 +121,7 @@ export async function readX(operation, input, scoped, handle, { browser } = {}) 
   const started = Date.now();
   const budget = 116_000;
   const remaining = () => budget - (Date.now() - started);
+  const browserOptions = operation === 'profiles' ? { xReadOnly: true, xReadProfileHandles: input.handles } : { xReadOnly: true };
   try {
     const withBrowser = browser ?? (await import('./l1-browser.mjs')).withL1Browser;
     return await withBrowser(scoped, async page => {
@@ -126,23 +141,27 @@ export async function readX(operation, input, scoped, handle, { browser } = {}) 
         if (name && name !== account) attention('X_ACCOUNT_MISMATCH', '专用浏览器的当前账号与所选槽位不符', 409);
         return { ...id, name };
       };
-      const snapshot = async (url, accept, ms = 7000) => {
+      const snapshot = async (url, accept, ms = 7000, profileHandle) => {
         const end = Date.now() + Math.min(ms, Math.max(0, remaining()));
         let observed;
         do {
           const id = await identity();
-          const view = await page.evaluate(xReadView, account);
+          const view = await page.evaluate(xReadView, profileHandle ?? account);
           checkPage(view);
           if (id.login || /^https:\/\/x\.com\/i\/(?:flow\/login|jf\/onboarding)/i.test(id.url)) {
             attention('X_LOGIN_REQUIRED', 'X 登录已失效，请在该槽位登录', 401);
           }
           if (id.name === account && same(id.url, url) && same(view.url, url)) {
-            if (view.unavailable) attention('X_PAGE_UNAVAILABLE', 'X 页面显示错误、受保护或已不可见', 422);
+            if (view.unavailable) {
+              if (profileHandle) return null;
+              attention('X_PAGE_UNAVAILABLE', 'X 页面显示错误、受保护或已不可见', 422);
+            }
             observed = view;
             if (accept(view)) return view;
           }
           if (Date.now() < end) await wait(240);
         } while (Date.now() < end);
+        if (profileHandle) return observed?.profile ? observed : null;
         if (observed) return null;
         attention('X_PAGE_UNCONFIRMED', '页面路径或当前登录身份未得到确认');
       };
@@ -153,6 +172,23 @@ export async function readX(operation, input, scoped, handle, { browser } = {}) 
         attention('X_PAGE_UNCONFIRMED', 'X 首页未加载已登录的可见内容');
       }
       const sampledAt = () => new Date().toISOString();
+
+      if (operation === 'profiles') {
+        const profiles = [];
+        for (const handle of input.handles) {
+          let profile;
+          if (remaining() > 6500) {
+            const url = 'https://x.com/' + handle;
+            await open(url);
+            const view = await snapshot(url, ({ profile }) =>
+              profile?.isProtected || (profile?.followers != null && profile?.following != null), 7000, handle);
+            if (view?.profile?.handle === handle && !view.profile.isProtected) profile = view.profile;
+          }
+          profiles.push({ handle, followers: xNumber(profile?.followers), following: xNumber(profile?.following),
+            isBlueVerified: profile?.isBlueVerified ?? null });
+        }
+        return { sampledAt: sampledAt(), profiles };
+      }
 
       if (operation === 'metrics') {
         let profile;
@@ -262,7 +298,7 @@ export async function readX(operation, input, scoped, handle, { browser } = {}) 
           unresolved, coverage: 'visible_sample' });
       }
       return { sampledAt: sampledAt(), posts };
-    }, 'x', { xReadOnly: true });
+    }, 'x', browserOptions);
   } catch (error) {
     if (error.needsAttention) throw error;
     attention('X_BROWSER_UNAVAILABLE', 'X 专用浏览器或页面读取失败：' + error.message, 503);

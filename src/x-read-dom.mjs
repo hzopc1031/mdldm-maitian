@@ -89,14 +89,15 @@ export function xReadView(account, homeTab) {
       conversation: /(?:Conversation|对话|会话)/i.test(timeline?.getAttribute('aria-label') ?? ''),
       isTruncated: Boolean(find('[data-testid="tweet-text-show-more-link"]')) }];
   });
-  const header = [...column?.querySelectorAll('[data-testid="UserName"]') ?? []].find(e => visible(e) &&
+  const header = path.toLowerCase() === '/' + account &&
+    [...column?.querySelectorAll('[data-testid="UserName"]') ?? []].find(e => visible(e) && !e.closest('article') &&
     text(e).split(/\s+/).some(line => line.toLowerCase() === '@' + account));
   const profileCount = keys => {
     const links = [...column?.querySelectorAll('a[href]') ?? []].filter(e => visible(e) && !e.closest('article') &&
       keys.some(key => new URL(e.href).pathname.toLowerCase() === '/' + account + '/' + key));
     return links.map(text).find(Boolean) ?? null;
   };
-  const title = header && path.toLowerCase() === '/' + account
+  const title = header
     ? [...column.querySelectorAll('h2,[role="heading"]')].find(e => visible(e) && !e.closest('article')) : null;
   const posts = [...title?.parentElement?.children ?? []].filter(e => e !== title && visible(e)).map(text)
     .find(t => /^[\d,]+(?:\.\d+)?\s*[KMW万亿]?\s*(?:posts?|个帖子|条帖子|条推文|则贴文|則貼文)$/i.test(t));
@@ -105,7 +106,8 @@ export function xReadView(account, homeTab) {
     searchTopReady: path === '/search' && tabs.some(el =>
       el.getAttribute('aria-selected') === 'true' && /^(?:Top|热门|熱門)$/i.test(text(el))),
     profile: header ? { handle: account, followers: profileCount(['followers','verified_followers']),
-      following: profileCount(['following']), postsCount: posts ?? null, isBlueVerified: blue(header) } : null };
+      following: profileCount(['following']), postsCount: posts ?? null, isBlueVerified: blue(header),
+      isProtected: [...header.querySelectorAll('svg[data-testid="icon-lock"]')].some(visible) } : null };
 }
 
 export function scrollXRead() {
