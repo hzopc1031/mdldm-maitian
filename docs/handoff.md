@@ -1,6 +1,8 @@
 ## 2026-11-30 X 公开主页批量读取
 
-Codex 在独立工作树 `codex/x-read-profiles` 为 X 只读接口增加 `POST /api/x-read/profiles`，沿用现有账户与浏览器互斥。范围包括最多十个公开主页、按账号回传可见指标、接口文档和本机读回验收。
+Codex 在独立工作树 `codex/x-read-profiles` 新增 `POST /api/x-read/profiles`，复用只读身份核验和浏览器互斥，最多读取十个公开主页。返回每个用户名的粉丝数、关注数和蓝 V 标记，抓不到的指标返回 `null`。调用方可从契约发现端点和限额。[X 只读接口说明](x-read-api.md)
+
+北京时间 18:07 将提交 `e88c8f7` 部署到 18787，PID 54906 切至 59071，8787 仍为 PID 56009。备份为 `data/l1-local-accounts/backups/hub-before-x-read-profiles-1796033261570.db`。已用一条真实请求读回 `mingzi206`、`leaf_sanren` 的三个指标，HTTP 200。规定的三组自测和 X 只读回归通过，部署和查询后 26 张表逐表一致，Chrome 与共享锁已释放。[执行记录](../../evidence/x-read-profiles-20261130/执行记录.md)
 
 ## 2026-11-30 X 热门搜索
 
