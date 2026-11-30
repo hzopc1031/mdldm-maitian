@@ -92,6 +92,10 @@ try {
   assert.deepEqual(dom.parseXLabel('2 条回复、3 次转帖、7 次点赞、4 个书签、734 次查看'),
     { views: 734, likes: 7, comments: 2, favorites: 4, shares: 3 });
   assert.equal(dom.parseXLabel('7 次点赞。点赞').likes, 7);
+  assert.deepEqual(dom.parseXLabel('4 回复、1 次转帖、2 喜欢、109 次观看，2 喜欢次数。喜欢，0 书签。加入书签'),
+    { views:109, likes:2, comments:4, favorites:0, shares:1 });
+  assert.deepEqual(dom.parseXLabel('0 回复。回复，0 喜欢次数。喜欢，0 书签。加入书签'),
+    { views:null, likes:0, comments:0, favorites:0, shares:null });
   const localized = article('503', { label:'734 次查看', quote:true });
   const controls = [
     el('button', {'data-testid':'like','aria-label':'7 次点赞。点赞'}),

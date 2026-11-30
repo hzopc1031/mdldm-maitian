@@ -102,7 +102,13 @@ export function xNumber(value) {
   return m ? Math.round(Number(m[1]) * ({ 万: 1e4, 亿: 1e8, k: 1e3, m: 1e6, w: 1e4 }[(m[2] || '').toLowerCase()] || 1)) : null;
 }
 export function parseXLabel(label) {
-  const fields = { views: 'views?|次观看|次查看|次浏览', likes: 'likes?|个赞|次点赞', comments: 'repl(?:y|ies)|条回复|次回复', favorites: 'bookmarks?|次书签|个书签', shares: 'reposts?|retweets?|次转帖|次转推' };
+  const fields = {
+    views: 'views?|次观看|次查看|次浏览',
+    likes: 'likes?|个赞|次点赞|喜欢(?:次数)?',
+    comments: 'repl(?:y|ies)|(?:条|次)?回复',
+    favorites: 'bookmarks?|(?:次|个)?书签',
+    shares: 'reposts?|retweets?|次转帖|次转推',
+  };
   return Object.fromEntries(Object.entries(fields).map(([key, names]) => [key, xNumber((String(label || '').match(new RegExp(`([\\d,.]+\\s*[KMW万亿]?)\\s*(?:${names})(?=\\b|[\\p{P}\\s]|$)`, 'iu')) || [])[1])]));
 }
 
