@@ -78,7 +78,13 @@ export function visibleXMetricLabel(id, account) {
       return ['x.com', 'www.x.com', 'twitter.com'].includes(u.hostname) && u.pathname.toLowerCase() === `/${account}/status/${id}`.toLowerCase();
     });
     if (!matched) continue;
-    return [...article.querySelectorAll('[role="group"][aria-label]')].find(el => visible(el) && el.closest('article') === article && !el.closest('[data-testid="quoteTweet"],div[role="link"]'))?.getAttribute('aria-label') || null;
+    const owned = el => visible(el) && el.closest('article') === article && !el.closest('[data-testid="quoteTweet"],div[role="link"]');
+    const group = [...article.querySelectorAll('[role="group"][aria-label]')].find(owned);
+    const metricButtons = ['reply','retweet','unretweet','like','unlike','bookmark','removeBookmark'];
+    const buttons = [...article.querySelectorAll('button[data-testid][aria-label]')]
+      .filter(el => owned(el) && metricButtons.includes(el.getAttribute('data-testid')));
+    // Keep the aggregate label first. Visible action labels supply fields that it omits.
+    return [group, ...buttons].map(el => el?.getAttribute('aria-label')).filter(Boolean).join('，') || null;
   }
   return null;
 }
@@ -97,8 +103,14 @@ export function xNumber(value) {
   return m ? Math.round(Number(m[1]) * ({ 万: 1e4, 亿: 1e8, k: 1e3, m: 1e6, w: 1e4 }[(m[2] || '').toLowerCase()] || 1)) : null;
 }
 export function parseXLabel(label) {
-  const fields = { views: 'views?|次观看|次查看|次浏览', likes: 'likes?|个赞|次点赞', comments: 'repl(?:y|ies)|条回复|次回复', favorites: 'bookmarks?|次书签|个书签', shares: 'reposts?|retweets?|次转帖|次转推' };
-  return Object.fromEntries(Object.entries(fields).map(([key, names]) => [key, xNumber((String(label || '').match(new RegExp(`([\\d,.]+\\s*[KMW万亿]?)\\s*(?:${names})(?=\\b|[,，]|$|\\s)`, 'i')) || [])[1])]));
+  const fields = {
+    views: 'views?|次观看|次查看|次浏览',
+    likes: 'likes?|个赞|次点赞|喜欢(?:次数)?',
+    comments: 'repl(?:y|ies)|(?:条|次)?回复',
+    favorites: 'bookmarks?|(?:次|个)?书签',
+    shares: 'reposts?|retweets?|次转帖|次转推',
+  };
+  return Object.fromEntries(Object.entries(fields).map(([key, names]) => [key, xNumber((String(label || '').match(new RegExp(`([\\d,.]+\\s*[KMW万亿]?)\\s*(?:${names})(?=\\b|[\\p{P}\\s]|$)`, 'iu')) || [])[1])]));
 }
 
 export function selectXPosts(cards, now = new Date(), account, window = null) {

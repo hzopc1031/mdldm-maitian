@@ -88,6 +88,28 @@ try {
   assert.deepEqual(dom.parseXLabel(read(dom.visibleXMetricLabel, doc, '101', 'PeanutPair')), { views: 1234, likes: 12, comments: 3, favorites: 2, shares: 1 });
   assert.deepEqual(dom.parseXLabel('2.5K views, 0 likes'), { views: 2500, likes: 0, comments: null, favorites: null, shares: null });
   assert.deepEqual(dom.parseXLabel(null), { views: null, likes: null, comments: null, favorites: null, shares: null });
+  assert.deepEqual(dom.parseXLabel('2 条回复、3 次转帖、7 次点赞、4 个书签、734 次查看'),
+    { views: 734, likes: 7, comments: 2, favorites: 4, shares: 3 });
+  assert.equal(dom.parseXLabel('7 次点赞。点赞').likes, 7);
+  assert.deepEqual(dom.parseXLabel('4 回复、1 次转帖、2 喜欢、109 次观看，2 喜欢次数。喜欢，0 书签。加入书签'),
+    { views:109, likes:2, comments:4, favorites:0, shares:1 });
+  assert.deepEqual(dom.parseXLabel('0 回复。回复，0 喜欢次数。喜欢，0 书签。加入书签'),
+    { views:null, likes:0, comments:0, favorites:0, shares:null });
+  const localized = article('503', { label:'734 次查看', quote:true });
+  const controls = [
+    el('button', {'data-testid':'like','aria-label':'7 次点赞。点赞'}),
+    el('button', {'data-testid':'reply','aria-label':'0 条回复。回复'}),
+    el('button', {'data-testid':'bookmark','aria-label':'书签'}),
+    el('button', {'data-testid':'retweet','aria-label':'99 次转帖。转帖',hidden:true}),
+  ];
+  for (const control of controls) control.parentElement = localized;
+  localized.children.push(...controls);
+  const quoteControl = el('button', {'data-testid':'retweet','aria-label':'85 次转帖。转帖'});
+  const quoteCard = localized.querySelector('div[role="link"]');
+  quoteControl.parentElement = quoteCard;
+  quoteCard.children.push(quoteControl);
+  assert.deepEqual(dom.parseXLabel(read(dom.visibleXMetricLabel, documentFor([localized]), '503', 'PeanutPair')),
+    { views:734, likes:7, comments:0, favorites:null, shares:null });
   const unrelated = documentFor([article('201', { quote: true, label: '500 likes' }), article('999', { label: '7 likes' })]);
   assert.equal(read(dom.visibleXMetricLabel, unrelated, '999', 'PeanutPair'), '7 likes');
   assert.equal(read(dom.visibleXMetricLabel, unrelated, '777', 'PeanutPair'), null);
