@@ -1,3 +1,9 @@
+## 2026-11-30 手动发布的 X 帖子纳入评论轮查
+
+Codex 在独立工作树 `codex/x-manual-post-replies` 维护 @pursuit66666 的评论任务。正常扫描用同一专用 Chrome 读取已确认账号主页的可见原帖，将未收录在 Drive 发布台账中的自有原帖存入本地 `data/l1-local-accounts/x-replies/manual-posts.json`，和已归档原帖按链接去重后一起轮查。回复、转发和其他账号原帖不进入手动发布台账。主页采样每次最多六个视口，X 未显示的历史原帖不保证都能发现。扫描前后的浏览器互斥、每轮五篇和评论审阅规则继续由原任务执行。`scan <原帖 URL>` 可以优先核对已登记的指定原帖，并保留正常轮查位置。
+
+北京 09:16 正式定向扫描通过，浏览器退出且锁已释放。[杭州 Grok Meetup](https://x.com/pursuit66666/status/2126921244692131860) 的 5 条留言进入同一批 [Drive 审阅草稿](https://docs.google.com/document/d/16jSSrXTpZqBtQYR8fr9bCDKiYqFlRoPXMsez3W1q1e8)，已登记 20 分钟窗口，核验时尚未发送。浏览器同时识别到另一条未在发布台账的原帖。扫描专用模块、规定的三组自测和 X 只读隔离回归通过。Codex 原有合并任务已更新，无需重启服务。迁移时随 `x-replies` 运行数据保留手动台账和现有草稿状态。[本地运行脚本备份和变更](../../evidence/x-manual-post-replies-20261130/)。
+
 ## 2026-11-29 X 多账户只读接口
 
 Codex 在独立工作树 `codex/x-read-api` 增加 `/api/x-read/*`，复用已绑定的 X 浏览器槽、可见身份校验及麦田平台操作互斥。调用前读取 [X 只读接口说明](x-read-api.md)，按契约选择已登录的独立槽。
