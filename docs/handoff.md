@@ -1,6 +1,8 @@
 ## 2026-11-30 X 热门搜索
 
-Codex 在独立工作树 `codex/x-search-top` 为 `POST /api/x-read/feed` 增加 `search_top`。范围为只读输入、网页标签和顺序核验、新旧搜索回归及接口文档，之后在本机 18787 的已登录 X 槽位做一次只读验收。
+Codex 在独立工作树 `codex/x-search-top` 为 `POST /api/x-read/feed` 增加 `search_top`。新来源原样传递 `query`，核验所选「热门 / Top」标签，按页面顺序返回与 `search_latest` 相同的字段。最新搜索仍裁掉查询两端空白并按发布时间降序返回。[X 只读接口说明](x-read-api.md)
+
+北京时间 15:47 在 Mac 的 18787 部署提交 `cddfcff`，服务由 PID 21586 切至 54906，8787 仍为 PID 56009。备份为 `data/l1-local-accounts/backups/hub-before-x-search-top-1796024857526.db`。15:48 从 `@pursuit66666` 槽位查询 `from:pursuit66666 Meetup since:2026-11-14`，HTTP 200 返回两条，旧帖在新帖之前。规定三组自测及 X 只读回归通过。重启和真实查询后 26 张表逐表一致，浏览器和共享锁已释放。调用方可从契约发现新来源。[执行记录](../../evidence/x-search-top-20261130/执行记录.md)
 
 ## 2026-11-30 X 原帖中的裸域名核验
 
