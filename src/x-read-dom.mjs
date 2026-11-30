@@ -102,6 +102,8 @@ export function xReadView(account, homeTab) {
     .find(t => /^[\d,]+(?:\.\d+)?\s*[KMW万亿]?\s*(?:posts?|个帖子|条帖子|条推文|则贴文|則貼文)$/i.test(t));
   return { url: location.href, attention, unavailable, empty, hasColumn: !!column, selectedHome, cards, gaps,
     listOrSearchReady: tabs.some(el => el.getAttribute('aria-selected') === 'true' && /^(Latest|最新)$/i.test(text(el))),
+    searchTopReady: path === '/search' && tabs.some(el =>
+      el.getAttribute('aria-selected') === 'true' && /^(?:Top|热门|熱門)$/i.test(text(el))),
     profile: header ? { handle: account, followers: profileCount(['followers','verified_followers']),
       following: profileCount(['following']), postsCount: posts ?? null, isBlueVerified: blue(header) } : null };
 }

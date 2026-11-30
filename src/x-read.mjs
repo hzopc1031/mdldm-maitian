@@ -5,7 +5,7 @@ import { normalizePrepAgent } from './prep-agent.mjs';
 import { scrollXRead, xReadView } from './x-read-dom.mjs';
 
 export const xReadLimits = Object.freeze({ postUrls: 10, limitPerPost: 20, feedLimit: 50, queryLength: 200 });
-export const xReadSources = ['home_for_you', 'home_following', 'search_latest', 'list'];
+export const xReadSources = ['home_for_you', 'home_following', 'search_latest', 'list', 'search_top'];
 export const xReadAccountId = /^x-[a-f0-9]{24}$/;
 export function xReadError(code, message, status = 400, needsAttention = false) {
   return Object.assign(new Error(message), { code, status, needsAttention });
@@ -56,6 +56,9 @@ export function normalizeXReadInput(operation, value) {
   if (value.source === 'search_latest') {
     if (!query.trim() || listUrl) invalid('搜索最新需要非空 query');
     url = 'https://x.com/search?' + new URLSearchParams({ q: query.trim(), src: 'typed_query', f: 'live' });
+  } else if (value.source === 'search_top') {
+    if (!query.trim() || listUrl) invalid('搜索热门需要非空 query');
+    url = 'https://x.com/search?' + new URLSearchParams({ q: query, src: 'typed_query' });
   } else if (value.source === 'list') {
     if (query || !/^https:\/\/x\.com\/i\/lists\/[1-9]\d{0,24}$/.test(listUrl)) invalid('须提供 https://x.com/i/lists/<id> 形式的名单链接');
     url = listUrl;
@@ -110,8 +113,11 @@ export async function readX(operation, input, scoped, handle, { browser } = {}) 
       const same = (actual, expected) => {
         try {
           const u = new URL(actual), v = new URL(expected);
-          return u.origin === v.origin && u.pathname.toLowerCase() === v.pathname.toLowerCase() &&
-            (v.pathname !== '/search' || u.searchParams.get('q') === v.searchParams.get('q') && u.searchParams.get('f') === 'live');
+          if (u.origin !== v.origin || u.pathname.toLowerCase() !== v.pathname.toLowerCase()) return false;
+          if (v.pathname !== '/search') return true;
+          if (u.searchParams.get('q') !== v.searchParams.get('q')) return false;
+          const filter = u.searchParams.get('f');
+          return input.source === 'search_top' ? filter === null || filter === 'top' : filter === 'live';
         } catch { return false; }
       };
       const identity = async () => {
@@ -175,8 +181,12 @@ export async function readX(operation, input, scoped, handle, { browser } = {}) 
           const selection = await page.evaluate(xReadView, account, input.source);
           checkPage(selection);
         } else await open(input.url);
-        const accepted = v => (input.url === home ? v.selectedHome === input.source :
-          input.source !== 'search_latest' || v.listOrSearchReady) && (v.cards.length || v.empty);
+        const accepted = v => {
+          if (input.url === home && v.selectedHome !== input.source) return false;
+          if (input.source === 'search_latest' && !v.listOrSearchReady) return false;
+          if (input.source === 'search_top' && !v.searchTopReady) return false;
+          return v.cards.length || v.empty;
+        };
         let view = await snapshot(input.url, accepted);
         if (!view) attention('X_FEED_UNAVAILABLE', '没有读到所选时间线、其贴文或明确的空结果');
         const candidates = new Map(), seen = new Set();
@@ -195,8 +205,10 @@ export async function readX(operation, input, scoped, handle, { browser } = {}) 
           view = await snapshot(input.url, accepted);
           if (!view) attention('X_FEED_UNAVAILABLE', '时间线滚动后未返回可核验的数据');
         }
+        const posts = [...candidates.values()];
+        if (input.source !== 'search_top') posts.sort(latest);
         return { sampledAt: sampledAt(), source: input.source, scanned: seen.size,
-          coverage: 'visible_sample', posts: [...candidates.values()].sort(latest).slice(0, input.limit) };
+          coverage: 'visible_sample', posts: posts.slice(0, input.limit) };
       }
 
       const posts = [];

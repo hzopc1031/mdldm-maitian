@@ -29,10 +29,20 @@ assert.throws(() => parse('feed', { source: 'list', listUrl: 'https://example.co
 const query = parse('feed', { source: 'search_latest', query: '中文 & 路径' });
 assert.equal(new URL(query.url).searchParams.get('q'), '中文 & 路径');
 assert.equal(allowedXReadPage(query.url, 'owner'), true);
+const nativeQuery = '  "中文 & 路径" since:2026-11-29  ';
+const latestSearch = parse('feed', { source: 'search_latest', query: nativeQuery, limit: 2, lang: 'all', blueVerifiedOnly: false });
+const topSearch = parse('feed', { source: 'search_top', query: nativeQuery, limit: 2, lang: 'all', blueVerifiedOnly: false });
+assert.equal(new URL(latestSearch.url).searchParams.get('q'), nativeQuery.trim());
+assert.equal(new URL(latestSearch.url).searchParams.get('f'), 'live');
+assert.equal(new URL(topSearch.url).searchParams.get('q'), nativeQuery);
+assert.equal(new URL(topSearch.url).searchParams.has('f'), false);
+assert.equal(allowedXReadPage(topSearch.url, 'owner'), true);
+assert.throws(() => parse('feed', { source: 'search_top', query: '  ' }), { code: 'INVALID_INPUT' });
 assert.equal(allowedXReadPage('https://x.com/i/lists/777', 'owner'), true);
 assert.equal(allowedXReadPage(publicUrl, 'owner'), true);
 for (const url of ['https://x.com.evil.com/home','https://x.com/compose/post','https://x.com/i/flow/login',
   'https://x.com/search?q=abc&src=typed_query&f=top','https://x.com/search?q=abc&src=typed_query&f=live&next=x',
+  'https://x.com/search?q=abc&src=typed_query&next=x','https://x.com/search?q=abc&q=def&src=typed_query',
   'https://x.com/other','https://x.com/home?unexpected=1','http://x.com/home']) {
   assert.equal(allowedXReadPage(url,'owner'),false,url);
 }
@@ -58,6 +68,7 @@ const browser = async (_scoped, fn, platform, options) => {
   assert.equal(platform,'x');
   assert.deepEqual(options,{ xReadOnly: true });
   let url = '';
+  let searchSnapshots = 0;
   return fn({
     async goto(target) { url=target; seen.push(url); },
     async evaluate(evaluate, _handle, source) {
@@ -72,6 +83,13 @@ const browser = async (_scoped, fn, platform, options) => {
         card('other','202',1,29,{conversation:false,language:'zh'}),
         card('someone','203',2,28,{conversation:false,language:'zh',isBlueVerified:null})
       ] };
+      if (new URL(url).pathname === '/search') {
+        const isLatest = new URL(url).searchParams.get('f') === 'live';
+        // Both searches must wait for their own tab, even when another tab already shows cards.
+        const selected = ++searchSnapshots > 1;
+        return { ...views, listOrSearchReady: isLatest === selected, searchTopReady: isLatest !== selected,
+          cards: selected ? [reply, nested] : [root] };
+      }
       return { ...views, cards:[root,reply,nested] };
     }
   });
@@ -88,6 +106,14 @@ assert.deepEqual(feed.posts.map(p=>p.url),['https://x.com/other/status/202']);
 const list = await readX('feed',parse('feed',{source:'list',listUrl:'https://x.com/i/lists/777',limit:1}),{},'owner',{browser});
 assert.equal(list.posts[0].url,nested.url);
 assert.equal(seen.at(-1),'https://x.com/i/lists/777');
+const topFeed = await readX('feed',topSearch,{},'owner',{browser});
+assert.equal(seen.at(-1),topSearch.url);
+const latestFeed = await readX('feed',latestSearch,{},'owner',{browser});
+assert.equal(seen.at(-1),latestSearch.url);
+assert.equal(topFeed.source,'search_top');
+assert.deepEqual(topFeed.posts.map(p=>p.url),[reply.url,nested.url]);
+assert.deepEqual(latestFeed.posts.map(p=>p.url),[nested.url,reply.url]);
+assert.deepEqual({ ...topFeed, source: latestFeed.source, sampledAt: latestFeed.sampledAt, posts: topFeed.posts.toReversed() },latestFeed);
 for (const [f,code] of [['wrong','X_ACCOUNT_MISMATCH'],['login','X_LOGIN_REQUIRED'],
   ['challenge','X_CHALLENGE'],['rate','X_RATE_LIMITED'],['page','X_PAGE_UNAVAILABLE']]) {
   fault=f;
@@ -123,6 +149,7 @@ try {
   assert.equal((await fetch(base+'/api/x-read/contract')).status,403);
   const contract=await fetch(base+'/api/x-read/contract',{headers:{origin:base}}).then(r=>r.json());
   assert.deepEqual(contract.accounts,[available]);
+  assert.ok(contract.feedSources.includes('search_top'));
   assert.equal(contract.endpoints['post-replies'].method,'POST');
   assert.equal((await post('metrics',{}, {origin:'https://x.com'})).status,403);
   assert.equal((await post('metrics',{accountId:'x-'+'9'.repeat(24)})).status,409);

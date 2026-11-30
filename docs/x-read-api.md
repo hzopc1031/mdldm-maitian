@@ -15,10 +15,10 @@ curl -sS -H "Origin: $base" -H 'Content-Type: application/json' \
 | --- | --- |
 | `GET /api/x-read/contract` | 读取可选 `accounts[]`（`id`、`label`、`handle`）、端点和限额 |
 | `POST /api/x-read/post-replies` | `postUrls` 为 1–10 个本账号原帖，`limitPerPost` 为 1–20，缺省 20 |
-| `POST /api/x-read/feed` | `source` 选 `home_for_you`、`home_following`、`search_latest` 或 `list`，`limit` 为 1–50，缺省 30 |
+| `POST /api/x-read/feed` | `source` 选 `home_for_you`、`home_following`、`search_latest`、`search_top` 或 `list`，`limit` 为 1–50，缺省 30 |
 | `POST /api/x-read/metrics` | `includeProfile` 缺省为 `true`，`postUrls` 最多 10 个公开帖。关闭主页读取时至少传一个帖子 |
 
-帖子链接为无查询参数的 `https://x.com/<handle>/status/<数字ID>`。搜索来源使用非空 `query`，最多 200 字符，网页选「最新」。名单来源使用 `listUrl`，格式为 `https://x.com/i/lists/<数字ID>`。首页两类来源可省略 `query` 和 `listUrl` 或传空字符串。信息流 `blueVerifiedOnly` 缺省 `true`，`lang` 缺省 `zh`，也可传 `all`。未标语言的帖子用可见正文中的汉字与日、韩文字特征作有限判断。
+帖子链接为无查询参数的 `https://x.com/<handle>/status/<数字ID>`。两种搜索来源均使用非空 `query`，最多 200 字符，支持相同的 `limit`、`lang` 和 `blueVerifiedOnly`。`search_latest` 读取「最新」标签。`search_top` 读取「热门 / Top」标签，原样将 `query` 传给 X，可直接包含 `since:YYYY-MM-DD` 等原生搜索语法。名单来源使用 `listUrl`，格式为 `https://x.com/i/lists/<数字ID>`。首页两类来源可省略 `query` 和 `listUrl` 或传空字符串。信息流 `blueVerifiedOnly` 缺省 `true`，`lang` 缺省 `zh`，也可传 `all`。未标语言的帖子用可见正文中的汉字与日、韩文字特征作有限判断。
 
 以下请求可用在实际选择的账号和稿件，`sessionId` 填调用方当前会话。
 
@@ -38,13 +38,17 @@ curl -sS -H "Origin: $base" -H 'Content-Type: application/json' \
 ```
 
 ```json
+{"source":"search_top","query":"AI since:2026-11-29","limit":15,"blueVerifiedOnly":true,"lang":"all"}
+```
+
+```json
 {"includeProfile":true,"postUrls":["https://x.com/sukicode/status/2126724588638011527"]}
 ```
 
 ## 回执
 
 - 读取成功返回 `ok`、`accountId`、`handle` 及 `sampledAt`。回复结果在 `posts[].replies`。回执给出 `rootUrl`、`commentUrl`、`parentUrl`、`authorHandle`、`authorName`、`isBlueVerified`、`content`、`createdAt`、`isSelf` 和 `alreadyRepliedByAccount`。逐条核对评论详情页的原帖和直接父对象。只返回关系已证实的评论，无法核实的条数在原帖的 `unresolved`。按采样内的可见时间降序排序。
-- 信息流结果在 `posts`。每条有 `url`、作者、蓝 V、正文、`createdAt`、`metrics`、`hasMedia`、`isRetweet`、`isReply` 和 `alreadyRepliedByAccount`。正文为页面可见纯文本，有“显示更多”时 `isTruncated` 为真。蓝色徽章只取渲染证据，无法识别时为 `null`。这是时间线或搜索结果的有限样本，`scanned` 是采样的可见帖数。结果按发布时间降序。调用方可用公开名单缩小博主范围，再根据正文和互动指标选帖。
+- 信息流结果在 `posts`。每条有 `url`、作者、蓝 V、正文、`createdAt`、`metrics`、`hasMedia`、`isRetweet`、`isReply` 和 `alreadyRepliedByAccount`。正文为页面可见纯文本，有“显示更多”时 `isTruncated` 为真。蓝色徽章只取渲染证据，无法识别时为 `null`。这是时间线或搜索结果的有限样本，`scanned` 是采样的可见帖数。`search_top` 保留页面可见的热门排序，其余来源按发布时间降序。两种搜索的回执字段一致。调用方可用公开名单缩小博主范围，再根据正文和互动指标选帖。
 - 两类结果的回复判断仅基于可见证据。确认本账号的直接回复时报 `true`，页面明确显示零回复时报 `false`，其余为 `null`。发评论时仍使用原有 `/api/comments` 的独立发送与去重流程。回复评论使用 `rootUrl` 为原帖、`targetUrl` 为 `commentUrl`。评论主帖时两个字段用同一个帖子 `url`。
 - 指标的 `profile` 有 `handle`、`followers`、`following`、`postsCount`、`isBlueVerified`。每个 `posts` 条目有 `url`、`createdAt`、`views`、`likes`、`replies`、`reposts`、`quotes` 和 `bookmarks`。显示不到的值为 `null`，完整数优先于页面缩写。网页显示缩写时按其精度换算。
 

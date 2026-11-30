@@ -251,8 +251,9 @@ export function allowedXReadPage(value, account) {
   if (url.origin !== 'https://x.com' || url.username || url.password || url.hash) return false;
   if (url.pathname === '/search') {
     const parameters = [...url.searchParams.keys()];
-    return parameters.length === 3 && new Set(parameters).size === 3 &&
-      !!url.searchParams.get('q') && url.searchParams.get('src') === 'typed_query' && url.searchParams.get('f') === 'live';
+    if (!url.searchParams.get('q') || url.searchParams.get('src') !== 'typed_query') return false;
+    return parameters.length === 2 ||
+      parameters.length === 3 && url.searchParams.get('f') === 'live';
   }
   return !value.includes('?') && (url.pathname === '/home' || (account && url.pathname.toLowerCase() === '/'+account.toLowerCase()) ||
     /^\/(?:[A-Za-z0-9_]{1,15}\/status|i\/lists)\/[1-9]\d{0,24}$/.test(url.pathname));
