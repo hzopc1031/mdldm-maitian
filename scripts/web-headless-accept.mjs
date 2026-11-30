@@ -172,7 +172,7 @@ function browserChecks(test, image) {
           button('confirm-login').click();await stage('请先关闭该账户');check(!!button('confirm-login'),'still awaiting closure');
           await fetch('/__qa/native-close',{method:'POST'});button('confirm-login').click();await wait(()=>!button('confirm-login'));await stage('登录已完成');
           button('login').click();await wait(()=>!!button('confirm-login'));await stage('请在原生Chrome自行登录');
-          button('cancel-login').click();await wait(()=>!button('confirm-login'));await stage('操作未完成');
+          button('cancel-login').click();await wait(()=>!button('confirm-login'));await stage('登录已取消');
           sessionStorage.setItem('qa-native-done','1');location.reload();return;
         }
         check(!button('confirm-login')&&!button('cancel-login'),'finished controls stay removed after refresh');

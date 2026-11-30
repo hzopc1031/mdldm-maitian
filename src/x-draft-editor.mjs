@@ -372,6 +372,7 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
     record();
     if (publish) {
       await waitHuman();
+      if (!await identity()) throw new Error('发布前 X 身份已变化');
       const beforeIds=(await evaluate(xPublishedCards)).map(c=>c.id);
       evidence.stage = 'submitting';
       evidence.submissionIntentAt=new Date().toISOString();

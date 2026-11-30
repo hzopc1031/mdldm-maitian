@@ -252,6 +252,23 @@ try {
   assert.throws(()=>browserProxyArgs({l1:{x:{proxy:'http://user:pass@proxy.invalid'}}},'x',{}));
   assert.throws(()=>writePublishedLink(db,'missing','xhs',proof));
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM logs').get().n,2);
+  const finishedAt = '2026-11-28T11:19:00.000Z';
+  const xPrevious = {id:'backfill',platform:'x',state:'unknown',kind:'publish',account:'Example',accountId:'account-1',
+    finishedAt,error:'Missing public link',operations:[{kind:'publish',state:'unknown',finishedAt}]};
+  db.prepare('INSERT INTO publish_preparations (id,record) VALUES (?,?)').run(xPrevious.id,JSON.stringify(xPrevious));
+  const xProof = {ok:true,platform:'x',account:'Example',url:xCard.url,checkedAt:'2026-11-28T11:19:03.000Z',
+    xPublishAttempt:{accountId:'account-1',finishedAt}};
+  assert.throws(()=>writePreparationLink(db,xPrevious.id,{...xProof,xPublishAttempt:{...xProof.xPublishAttempt,finishedAt:'wrong'}}),/原发布操作/);
+  writePreparationLink(db,xPrevious.id,xProof);
+  writePreparationLink(db,xPrevious.id,xProof);
+  assert.throws(()=>writePreparationLink(db,xPrevious.id,{...xProof,url:'https://x.com/Example/status/234'}),/不同的公开链接/);
+  const xRepaired = JSON.parse(db.prepare('SELECT record FROM publish_preparations WHERE id=?').get(xPrevious.id).record);
+  assert.equal(xRepaired.state,'published');
+  assert.equal(xRepaired.url,xCard.url);
+  assert.equal(xRepaired.evidence.proof,'public-post-readback');
+  assert.equal(xRepaired.error,undefined);
+  assert.deepEqual(xRepaired.operations,xPrevious.operations);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM logs').get().n,3);
   let reads = [], nav = [];
   const withBrowser = async (cfg,fn,platform) => { assert.equal(platform,'xhs'); return fn({goto:async u => nav.push(u),evaluate:async fn => {
     reads.push(fn.name);

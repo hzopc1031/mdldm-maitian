@@ -12,6 +12,8 @@ const activeChildren = new WeakMap();
 const progressMessages = {
   starting: '正在启动专用浏览器', browser_ready: '专用窗口已打开，正在加载平台',
   waiting_login: '请在电脑上的专用窗口完成登录，工作台会自动确认账号',
+  waiting_manual_login: '请在专用 Chrome 完成 X 验证。进入首页后点「我已登录，核验账号」，也可按 ⌘Q 退出专用窗口',
+  manual_login_finishing: '正在关闭专用窗口，随后核验账号',
   checking_login: '正在确认专用窗口中的账号，请暂时不要关闭窗口',
   login_required: '当前未登录，请在专用窗口完成登录；确认成功后窗口会自动关闭',
   login_expired:'专用Chrome未通过当前账号核验，请在原窗口手动登录后重新检查',
@@ -94,14 +96,14 @@ export function launchL1(action, { root, env = process.env, spawnChild = spawn, 
       if (finished || message?.type !== 'l1:progress' || !Object.hasOwn(progressMessages, message.stage)) return;
       if(rec.nativeLogin&&rec.progress?.stage==='checking_login'&&['starting','browser_ready'].includes(message.stage))return;
       rec.progress = { ...(rec.progress?.deadline?{deadline:rec.progress.deadline}:{}), stage: message.stage, message: progressMessages[message.stage], at: new Date().toISOString() };
-      if (['login_required','login_expired'].includes(message.stage)) rec.loginState = 'logged_out';
+      if (['login_required','login_expired','waiting_manual_login'].includes(message.stage)) rec.loginState = 'logged_out';
       if (message.stage === 'identity_unconfirmed') rec.loginState = 'unknown';
       if (message.stage === 'checking_login' && rec.loginState === 'logged_out') delete rec.loginState;
       if (message.stage === 'identity_confirmed') rec.loginState = 'logged_in';
       if (message.stage==='discovering' && Number.isSafeInteger(message.round) && message.round>0 && message.round<=120) rec.progress.message += `（第 ${message.round} 轮）`;
       if(message.stage==='discovering'&&Number.isSafeInteger(message.completed)&&message.completed>=0&&message.completed<=100000)rec.progress.message+=`，已找到 ${message.completed} 篇目标作品`;
       if (message.stage==='reading_posts' && Number.isSafeInteger(message.total) && message.total>=0 && message.total<=100000 && Number.isSafeInteger(message.completed) && message.completed>=0 && message.completed<=message.total) rec.progress.message += `（${message.completed}/${message.total} 篇）`;
-      if (['waiting_login','checking_login','login_required','collecting'].includes(message.stage) && Number.isSafeInteger(message.timeoutMs) && message.timeoutMs > 0 && message.timeoutMs <= 86400000) {
+      if (['waiting_login','waiting_manual_login','checking_login','login_required','collecting'].includes(message.stage) && Number.isSafeInteger(message.timeoutMs) && message.timeoutMs > 0 && message.timeoutMs <= 86400000) {
         rec.progress.deadline = new Date(Date.now() + message.timeoutMs).toISOString();
       }
       save({ ...rec });
@@ -121,7 +123,7 @@ export function controlL1(record, type) {
     throw new Error('没有正在进行的登录，请刷新后重试');
   }
   if (!['show-login', 'cancel-login','confirm-login'].includes(type)) throw new Error('不支持的登录操作');
-  if(type==='confirm-login'&&!record.nativeLogin)throw Error('该旧登录轮不支持确认，请结束后重新登录');
+  if(type==='confirm-login'&&!['native_login','native_close_required','waiting_manual_login'].includes(record.progress?.stage))throw Error('当前没有等待确认的手动 X 登录');
   child.send({ type: ({'show-login':'l1:show-window','cancel-login':'l1:cancel-login','confirm-login':'l1:confirm-login'})[type] }, () => {});
   if (type === 'cancel-login') record.progress = { stage: 'cancelling', message: progressMessages.cancelling };
 }
