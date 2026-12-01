@@ -4,6 +4,8 @@ Codex 在独立工作树 `codex/x-reply-followups` 为 @pursuit66666 的自有�
 
 三组仓库自测、续聊识别、X 只读和评论队列自测通过。运行脚本为本机 `data/l1-local-accounts/x-replies/reply-task.mjs`。迁移时随现有运行数据保留更新版脚本与轮查位置。[本地备份和验证记录](../../evidence/x-reply-followups-20261201/)。
 
+11:16 实扫 5 篇原帖、5 个回复分支，核实了两条真实续聊。选出一条保存到 [Drive 审阅稿](https://docs.google.com/document/d/1KJ-HhRf3jy3fTMPQ3RFaHSFL0cwo0XsHPf84BgwA41Q/edit)，正文和目标链接已读回，等 Drive 修改时间同步后登记审阅。原 `drive-ai-x` 已加入续聊拟稿规则，继续每二十分钟运行。两个工作台进程未重启。
+
 ## 2026-12-01 X 图文引用核验
 
 本机 Drive 队列核验器识别引用卡片中指向相同 X 状态的照片链接。链接比对 16 例和规定三组自测通过。沿原工作台记录补验了昨晚 Claude 稿件的全文、三张图和引用，08:44 完成原 Drive 文件归档。08:47，按用户指定顺序实发 Claude Code v2.1.333，核实正文、配图及发布时间后归档。[Claude Code 原帖](https://x.com/pursuit66666/status/2127565126715032010) · [本地证据与核验器前后版本](../../evidence/drive-x-quote-photo-20261130/执行记录.md)
@@ -286,7 +288,7 @@ db.close();
 
 ## 待办与下一步
 
-检查 [X 二次回复](#2026-12-01-x-二次回复) 首次识别到的真实续聊及相应 Drive 审阅回执。
+续办 [X 二次回复](#2026-12-01-x-二次回复) 的首份草稿。同步基线存于 [批次 311b90c3](../../evidence/x-reply-review-metadata-20261201/311b90c3-awaiting-drive-sync.json)。下轮读回同一文档后，按原审阅规则登记。
 
 2026-12-01，四周年稿处于 `held`，收到恢复要求后再将它设回 `pending`。Orca 回复按既有审阅窗口和发送前核对流程接续。
 
