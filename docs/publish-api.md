@@ -42,6 +42,14 @@
 
 `input` 字段：`title,content,images,cover,topics,video,digest,caption,author,imagePositions,promotionReview`。images 是有序本机绝对路径数组，cover 是其中一张图或另一张本机图片。视频只预留，校验明确报暂不支持。imagePositions 是公众号 `{image:"本稿图片路径",afterParagraph:1}` 数组，空行分段，0表示正文前。未指定的普通图片在正文末尾。**公众号封面固定移到最终HTML正文的第一个 `WECHAT_INLINE_IMAGE` 占位**，其段落位置设置不生效；封面已在正文时移位并去重，独立封面只加入一次。服务生成安全 section HTML 和 htmlFile/inlineImages，任务只用 `coverFromBody:true`，不传 `coverImage`。本地skill按最接近2.35:1挑正文图，同分取正文靠前者；建议封面1280×545、普通配图采用其他比例，并核对check回执的cover.file与实际封面。首图位置本身不能改变skill的比例评分规则。不直接传入网页 HTML。
 
+### X 原生引用
+
+`GET /api/prep/contract` 的 `xNativeQuote` 返回 `{"field":"input.quoteUrl","mode":"publish"}`。
+
+通过 `POST /api/prep/posts` 的 `type:"create"` 在 `input` 中传可选 `quoteUrl`。值为无查询参数或片段的 `https://x.com/<handle>/status/<id>`。该字段只进入 X 版本及其准备记录。正文字段 `content` 保持独立，有序的 `images` 仍可带最多四张本地图。修改 X 版本时可以传新 `quoteUrl` 或用 `null` 清除，省略则保留该版本已有的引用。
+
+继续按同一原稿执行 `type:"check",platform:"x"` 和 `type:"fill",platform:"x",mode:"publish",accountId`。原生引用使用专用浏览器打开目标帖并点击「转贴 → 引用」。核验弹窗中目标身份和引用卡片后才填稿，发送时仅点击该弹窗中的发布按钮。无法确认目标帖或卡片时返回错误，由队列保留源稿。省略 `quoteUrl` 即走普通发帖。
+
 ## 只存草稿（mode:draft）
 
 `fill` 可带 `mode:"draft"`，表示只把稿件存进平台草稿箱、不发布：

@@ -32,7 +32,8 @@ export function xDraftBundle(job) {
     const name=`images/${String(i+1).padStart(2,'0')}${path.extname(file).toLowerCase()}`;
     files.push(name); entries.push([name,fs.readFileSync(file)]);
   }
-  entries.push(['manifest.json',JSON.stringify({platform:'x',title:job.title,content:job.content,images:files,submit:false},null,2)]);
-  entries.push(['README.txt','X 文图草稿包\n\n正文见 draft.txt；配图按 images 内编号顺序。\n由本人在自己的 X 窗口确认账号，粘贴正文并手工附图、检查预览。\n本包没有连接 X、上传图片、保存平台草稿或发布。\n长文须本人确认账号权限与字数限制；不截断正文、不自动拆线程。\nmanifest.json 只描述本包素材，不含命令或登录数据。\n']);
+  entries.push(['manifest.json',JSON.stringify({platform:'x',title:job.title,content:job.content,images:files,...(job.quoteUrl?{quoteUrl:job.quoteUrl}:{}),submit:false},null,2)]);
+  const quote = job.quoteUrl ? '打开 manifest.json 中的 quoteUrl，在原帖上选择引用，再填写正文和配图。\n' : '';
+  entries.push(['README.txt','X 文图草稿包\n\n正文见 draft.txt；配图按 images 内编号顺序。\n由本人在自己的 X 窗口确认账号，粘贴正文并手工附图、检查预览。\n'+quote+'本包没有连接 X、上传图片、保存平台草稿或发布。\n长文须本人确认账号权限与字数限制；不截断正文、不自动拆线程。\nmanifest.json 只描述本包素材，不含命令或登录数据。\n']);
   return zipStored(entries);
 }

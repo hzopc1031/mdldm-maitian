@@ -17,6 +17,7 @@ import {validateEdition,xEditionText} from './platform-rules.mjs';
 import {wechatRichJob} from './prep-wechat.mjs';
 import {skillText,skillError,stderrTail} from './prep-skill-errors.mjs';
 import {accountId,xAccountConfig} from './x-accounts.mjs';
+import {normalizeXQuoteUrl} from './x-quote.mjs';
 
 export const BROWSER_BLOCK = '此平台的专用浏览器操作已由本地配置停用；不会改用其它账号、profile 或旧发布引擎。';
 function xFailureBeforeSubmit(folder, operation, finishedAt, error, allowUnverifiedEditor = false) {
@@ -98,9 +99,11 @@ function prepPublication(receipt, platform, source, input) {
 }
 export function normalizePrep(input, config = {}, columns) {
   if (!input || typeof input !== 'object' || Array.isArray(input) || !['x', 'xhs', 'wechat'].includes(input.platform)) throw new Error('仅支持 X、小红书图文、公众号');
-  if (Object.keys(input).some(k => !['platform','accountId', 'title', 'content', 'caption','digest','author','cover','coverImage','coverFromBody','imagePositions','htmlFile','inlineImages','video','version', 'images', 'topics', 'promotionReview', 'episodeId', 'test', 'source', 'publication'].includes(k))) throw new Error('发布准备包含不支持的字段（不接受 submit、命令或凭据）');
+  if (Object.keys(input).some(k => !['platform','accountId', 'title', 'content', 'caption','digest','author','cover','coverImage','coverFromBody','imagePositions','htmlFile','inlineImages','video','version', 'images', 'topics', 'promotionReview', 'episodeId', 'test', 'source', 'publication','quoteUrl'].includes(k))) throw new Error('发布准备包含不支持的字段（不接受 submit、命令或凭据）');
   const source = input.source === undefined ? null : prepSource(input.source,columns);
   const platform = input.platform;
+  const quoteUrl = normalizeXQuoteUrl(input.quoteUrl);
+  if (quoteUrl && (platform !== 'x' || input.publication !== undefined)) throw Error('quoteUrl 仅用于 X 原生引用发布');
   if(input.accountId!==undefined&&(platform!=='x'||!accountId(input.accountId)))throw Error('accountId 仅用于X账户');
   const publication = input.publication === undefined ? null : prepPublication(input.publication, platform, source, input);
   const title = text(input.title ?? '', '标题', 500, platform !== 'x');
@@ -124,6 +127,7 @@ export function normalizePrep(input, config = {}, columns) {
   // 审阅声明原样交给本地 skill 验证，不补造“已看图”记录。
   if (input.promotionReview != null && (typeof input.promotionReview !== 'object' || Array.isArray(input.promotionReview))) throw new Error('promotionReview 格式不对');
   const job = { title, content, images: files, topics, submit: false,
+    ...(quoteUrl ? {quoteUrl} : {}),
     ...(platform === 'wechat' ? {caption:text(input.digest ?? input.caption ?? '', '摘要',1000),author:text(input.author??'','作者',200)} : {}),
     ...(platform === 'xhs' ? { account: 'ai', promotionReview: input.promotionReview ?? {} } : {}) };
   if (input.test && !/^【测试(?:稿)?】/.test(job.title)) job.title = `【测试】${job.title}`;
@@ -308,6 +312,7 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
     }
     if (!cap.browserEnabled) throw new Error(cap.reason);
     const job = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (job.quoteUrl && kind !== 'publish') throw Error('X 原生引用仅支持 publish 模式');
     if (job.submit !== false || contentDigestFor({ platform: r.platform,...(r.accountId?{accountId:r.accountId}:{}), job, episodeId: r.episodeId, test: r.test }) !== r.contentDigest) {
       throw new Error('X 文图素材已变化，禁止填写');
     }

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { visibleXIdentity, visibleXPosts } from './l1-x-dom.mjs';
+import { chooseXQuote, normalizeXQuoteUrl, openXQuoteMenu } from './x-quote.mjs';
 import {home} from './l1-config.mjs';
 
 const port = 9336;
@@ -127,7 +128,7 @@ async function connectDedicatedBrowser(expectedProfile) {
 }
 
 // 序列化到新建编辑页，用可见控件定位正文和附件。
-function editorView(editorSelector, fileSelector, action, expectedText, expectedImages) {
+function editorView(editorSelector, fileSelector, action, expectedText, expectedImages, expectedQuote) {
   if (location.href !== 'https://x.com/compose/post') return null;
   const visible = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible';
   const editors = [...document.querySelectorAll(editorSelector)].filter(el => el.isContentEditable && visible(el));
@@ -139,8 +140,24 @@ function editorView(editorSelector, fileSelector, action, expectedText, expected
   if (editors.some(other => other !== editor && other.innerText.trim())) return null;
   const inputs = composer?.querySelectorAll(fileSelector);
   if (inputs?.length !== 1) return null;
-  const removers = [...composer.querySelectorAll('[data-testid="removeMedia"], [data-testid="attachments"] button[aria-label="Remove media"]')].filter(visible);
-  const images = [...composer.querySelectorAll('[data-testid="attachments"] img')].filter(visible);
+  let quoteCard;
+  if (expectedQuote) {
+    const cards = [...composer.querySelectorAll('[data-testid="attachments"] [data-testid="User-Name"]')].filter(visible);
+    const matches = cards.filter(header => header.innerText.split(/\s+/).some(t => t.toLowerCase() === '@' + expectedQuote.handle) &&
+      [...header.querySelectorAll('time')].some(time => visible(time) && time.getAttribute('datetime') === expectedQuote.date));
+    if (matches.length !== 1) return null;
+    const container = matches[0].closest('[data-testid="attachments"]');
+    quoteCard = matches[0];
+    while (quoteCard.parentElement && quoteCard.parentElement !== container) quoteCard = quoteCard.parentElement;
+    if (quoteCard.parentElement !== container) return null;
+    const normalize = text => text.replace(/\s+/g,' ').trim();
+    const quoteText = [...quoteCard.querySelectorAll('[data-testid="tweetText"]')].find(visible);
+    const shown = normalize(quoteText?.innerText ?? '').replace(/\s+(?:Show more|显示更多|顯示更多)$/i,'').replace(/…$/,'').trimEnd();
+    if (expectedQuote.text && (!shown || !normalize(expectedQuote.text).startsWith(shown))) return null;
+  }
+  const ownMedia = el => visible(el) && !quoteCard?.contains(el);
+  const removers = [...composer.querySelectorAll('[data-testid="removeMedia"], [data-testid="attachments"] button[aria-label="Remove media"]')].filter(ownMedia);
+  const images = [...composer.querySelectorAll('[data-testid="attachments"] img')].filter(ownMedia);
   const busy = [...composer.querySelectorAll('[role="progressbar"], [aria-busy="true"]')].some(el => {
     if (!visible(el)) return false;
     // X renders determinate counters in the composer footer before any upload starts.
@@ -165,6 +182,12 @@ function editorView(editorSelector, fileSelector, action, expectedText, expected
   const r = composer.getBoundingClientRect();
   const ready = actual === expectedText && removers.length === expectedImages && images.length === expectedImages &&
     images.every(image => image.complete && image.naturalWidth > 0) && !busy && !errors;
+  if (action === 'submit-quote') {
+    const buttons = [...composer.querySelectorAll('[data-testid="tweetButton"],[data-testid="tweetButtonInline"]')].filter(visible);
+    if (!expectedQuote || !ready || buttons.length !== 1 || buttons[0].disabled || buttons[0].getAttribute('aria-disabled') === 'true') return false;
+    buttons[0].click();
+    return true;
+  }
   return { empty, ready, imageCount: images.length, clip: {
     x: Math.max(0, r.x) + scrollX, y: Math.max(0, r.y) + scrollY,
     width: Math.min(innerWidth, r.right) - Math.max(0, r.x),
@@ -263,6 +286,7 @@ export async function confirmXPublish({ evaluate, openProfile, account, text, im
 
 // 只管理本次新建的目标。保留新编辑页及所有旧标签，断开调试连接。
 export async function fillXEditor({ account, profile, port:browserPort=9336, job, folder }, connect = connectDedicatedBrowser, { saveDraft = false, publish = false, waitHuman=humanDelay } = {}) {
+  const quoteUrl = normalizeXQuoteUrl(job.quoteUrl);
   if (!/^[A-Za-z0-9_]{1,15}$/.test(account) || !isDedicatedXProfile(profile,browserPort) || browserPort!==9336&&connect===connectDedicatedBrowser || job.submit !== false ||
       !job.content.trim() || job.content.length > 25000 || job.images.length > 4) {
     throw new Error('X 文图草稿配置或素材未通过校验');
@@ -286,7 +310,7 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
     const text = job.content.replace(/\r\n?/g, '\n');
     evidence.stage = 'open-new-editor';
     record();
-    const { targetId } = await send('Target.createTarget', { url: compose, background: false });
+    const { targetId } = await send('Target.createTarget', { url: quoteUrl ?? compose, background: false });
     if (!targetId || oldTabs.some(target => target.targetId === targetId)) throw new Error('没有确认新建独立 X 标签');
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     if (!sessionId) throw new Error('没有确认独立 X 标签调试会话');
@@ -298,7 +322,8 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
       if (result.exceptionDetails) throw new Error('X 编辑器可见控件检查失败');
       return byValue ? result.result.value : result.result.objectId;
     };
-    const view = (action, byValue) => evaluate(editorView, [editorSelector, fileSelector, action, text, job.images.length], byValue);
+    let expectedQuote;
+    const view = (action, byValue) => evaluate(editorView, [editorSelector, fileSelector, action, text, job.images.length, expectedQuote], byValue);
     const waitFor = async (check, message) => {
       for (let i = 0; i < 40; i++) {
         const value = await check();
@@ -307,13 +332,18 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
       }
       throw new Error(message);
     };
-    const identity = async () => {
+    const identity = async (expectedUrl = compose) => {
       const result = await evaluate(visibleXIdentity);
-      if (result.url !== compose || result.login) return false;
+      if (result.url?.toLowerCase() !== expectedUrl.toLowerCase() || result.login) return false;
       if (!result.handle) return false;
       if (result.handle.replace(/^@/, '').toLowerCase() !== account.toLowerCase()) throw new Error('X 可见账号与预期不符');
       return true;
     };
+    if (quoteUrl) {
+      expectedQuote = await waitFor(async () => (await identity(quoteUrl)) && await evaluate(openXQuoteMenu,[quoteUrl]),
+        '未核实 X 登录身份、被引用原帖或转贴按钮');
+      await waitFor(async () => (await identity(quoteUrl)) && await evaluate(chooseXQuote,[quoteUrl]), '未找到 X 原生引用菜单');
+    }
     const before = await waitFor(async () => (await identity()) && await view(), '未核实 X 登录身份或唯一编辑框');
     if (!before.empty) throw new Error('新 X 编辑框已有内容或附件，请本人核对，停止填写');
     const shot = async (name, clip) => {
@@ -358,7 +388,7 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
       evidence.stage = 'publish';
       evidence.publishStartedAt = new Date().toISOString();
       record();
-      const clicked = await evaluate(() => {
+      const clicked = quoteUrl ? await view('submit-quote') : await evaluate(() => {
         const visible = el => el.getClientRects().length > 0;
         const button = [...document.querySelectorAll('[data-testid="tweetButton"], [data-testid="tweetButtonInline"]')].filter(visible)[0];
         if (!button) return false;

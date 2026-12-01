@@ -12,6 +12,7 @@ import { selectPublishedLink, inspectPlatform, publishedTarget, writePublishedLi
 import {browserProxyArgs} from '../src/l1-browser.mjs';
 import {planL1Action} from '../src/l1-web.mjs';
 import {confirmXPublish, fillXEditor} from '../src/x-draft-editor.mjs';
+import {chooseXQuote} from '../src/x-quote.mjs';
 
 globalThis.fetch = () => { throw new Error('offline: no network'); };
 globalThis.WebSocket = class { constructor() { throw new Error('offline: no browser'); } };
@@ -211,6 +212,22 @@ try {
     if (guard.oldCompose) assert.ok(!newCalls.includes('Target.createTarget'));
   }
   assert.throws(()=>normalizePrep({platform:'x',content:'x',images:Array(5).fill(image)}));
+  const sourceUrl='https://x.com/source/status/12345';
+  const quotePrep=normalizePrep({platform:'x',content:'正文两张图',images:[image,image],quoteUrl:sourceUrl});
+  assert.equal(quotePrep.job.content,'正文两张图');
+  assert.equal(quotePrep.job.quoteUrl,sourceUrl);
+  assert.equal(quotePrep.job.images.length,2);
+  assert.throws(()=>normalizePrep({platform:'wechat',title:'标题',content:'正文',quoteUrl:sourceUrl}),/仅用于 X/);
+  const quoteClicks=[];
+  const menuItem=innerText=>({innerText,getClientRects:()=>[{}],getAttribute:()=>null,click:()=>quoteClicks.push(innerText)});
+  const choose=(href,items)=>runInNewContext('('+chooseXQuote.toString()+')('+JSON.stringify(sourceUrl)+')',{
+    location:{href},document:{querySelectorAll:()=>items},getComputedStyle:()=>({visibility:'visible'}),
+  });
+  assert.equal(choose(sourceUrl,[menuItem('Repost')]),false);
+  assert.equal(choose(sourceUrl+'/other',[menuItem('Quote')]),false);
+  assert.equal(choose(sourceUrl,[menuItem('Quote'),menuItem('引用')]),false);
+  assert.equal(choose(sourceUrl,[menuItem('Repost'),menuItem('Quote')]),true);
+  assert.deepEqual(quoteClicks,['Quote']);
   assert.throws(()=>normalizePrep({platform:'wechat',cover:image,images:[image],title:'x',content:'x',caption:'x'.repeat(121)}));
   const url = 'https://www.xiaohongshu.com/explore/abc';
   assert.equal(selectPublishedLink('xhs',[{id:'abc',state:'published',url}],{postId:'abc'}),url);

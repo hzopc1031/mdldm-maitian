@@ -11,7 +11,8 @@ import {prepColumn,initPrepColumns,readPrepColumns} from './prep-columns.mjs';
 import {platforms,validateEdition,platformRules} from './platform-rules.mjs';
 import {accountId,xAccountConfig} from './x-accounts.mjs';
 import {l1Account} from './l1-account.mjs';
-const fields=['title','content','images','cover','topics','video','digest','caption','author','imagePositions','promotionReview'];
+import {normalizeXQuoteUrl} from './x-quote.mjs';
+const fields=['title','content','images','cover','topics','video','digest','caption','author','imagePositions','promotionReview','quoteUrl'];
 const locked=['running','unknown','awaiting_user','draft_saved','published','submitted','already_exists','failed'];
 const fail=(code,message)=>{throw Object.assign(Error(message),{code});};
 const isoTime=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -29,8 +30,14 @@ export function postNote(value) {
   if(typeof value!=='string'||value.trim().length>500||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(value))fail('INVALID_INPUT','备注最多500字，可换行，不含控制字符');
   return value.trim()||null;
 }
-export function manuscript(input) {
+export function manuscript(input, allowQuote = false) {
   if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!fields.includes(k)))fail('INVALID_INPUT','原稿只接受文字、图片、封面、话题等稿件字段，不接受 submit 或凭据');
+  let quoteUrl;
+  if (input.quoteUrl != null) {
+    if (!allowQuote) fail('INVALID_INPUT','quoteUrl 仅用于 X');
+    try { quoteUrl = normalizeXQuoteUrl(input.quoteUrl); }
+    catch (error) { fail('INVALID_INPUT',error.message); }
+  }
   for(const key of ['title','content','digest','caption','author','video'])if(input[key]!=null&&(typeof input[key]!=='string'||input[key].length>100000))fail('INVALID_INPUT',key+' 须为文字');
   const images=input.images??[];
   if(!Array.isArray(images)||images.length>20)fail('INVALID_INPUT','原稿最多20张图片');
@@ -42,7 +49,7 @@ export function manuscript(input) {
   const positions=input.imagePositions??[];
   if(!Array.isArray(positions)||positions.length>20||positions.some(p=>!p||Object.keys(p).some(k=>!['image','afterParagraph'].includes(k))||!images.includes(p.image)||!Number.isInteger(p.afterParagraph)||p.afterParagraph<0||p.afterParagraph>1000)||new Set(positions.map(p=>p.image)).size!==positions.length)fail('INVALID_INPUT','图片位置须指定本稿图片及段落序号，每张一次');
   if(input.promotionReview!=null&&(!input.promotionReview||typeof input.promotionReview!=='object'||Array.isArray(input.promotionReview)))fail('INVALID_INPUT','审阅记录格式不正确');
-  return {title:input.title??'',content:input.content??'',images,cover,topics,video:input.video??null,digest:input.digest??input.caption??'',author:input.author??'',imagePositions:positions,...(input.promotionReview?{promotionReview:input.promotionReview}:{})};
+  return {title:input.title??'',content:input.content??'',images,cover,topics,video:input.video??null,digest:input.digest??input.caption??'',author:input.author??'',imagePositions:positions,...(input.promotionReview?{promotionReview:input.promotionReview}:{}),...(quoteUrl?{quoteUrl}:{})};
 }
 const editionSchema={type:'object',additionalProperties:false,required:['title','content','topics','digest','author'],properties:{title:{type:'string'},content:{type:'string'},topics:{type:'array',items:{type:'string'}},digest:{type:'string'},author:{type:'string'}}};
 export function createPostService({db,home,config,prep,canUseXAccount=()=>false,spawnChild=spawn,env=process.env,generationTimeout=240000}) {
@@ -58,7 +65,7 @@ export function createPostService({db,home,config,prep,canUseXAccount=()=>false,
   const busy=()=>!!db.prepare("SELECT 1 FROM publish_posts WHERE json_extract(record,'$.generation.state')='running'").get();
   function unlocked(r,p){if(r.generation?.state==='running')fail('BUSY','正在生成版本，请稍候');const id=r.editions[p]?.preparationId;if(id&&locked.includes(prep.get(id).state))fail('EDITION_LOCKED','此版已填写或结果未确认，禁止改稿或重跑；先人工核对原平台');}
   function create(input,caller,meta={}) {
-    const master=manuscript(input);if(!master.content.trim())fail('INVALID_INPUT','请填写原稿正文');
+    const {quoteUrl,...master}=manuscript(input,true);if(!master.content.trim())fail('INVALID_INPUT','请填写原稿正文');
     if(caller===undefined)fail('INVALID_INPUT','建稿需要 AI 来源：runtime、sessionId');
     let source;
     try{source=actor(caller);}catch(error){fail('INVALID_INPUT',error.message);}
@@ -66,6 +73,7 @@ export function createPostService({db,home,config,prep,canUseXAccount=()=>false,
     if(target!=='default')l1Account(xAccountConfig(config,target,db),'x');
     const record={version:2,id:crypto.randomUUID(),column:postColumn(meta.column,readPrepColumns(db)),scheduledAt:postSchedule(meta.scheduledAt),note:postNote(meta.note),master,editions:Object.fromEntries(platforms.map(p=>[p,{...master,cover:master.cover??master.images[0]??null}])),generation:{state:'idle'},createdAt:new Date().toISOString(),actor:source,actorAttribution:'caller_reported',revision:1,operations:[]};
     if(target!=='default')record.accountId=target;
+    if(quoteUrl)record.editions.x.quoteUrl=quoteUrl;
     save(record);return get(record.id);
   }
   function meta(id,patch={},caller) {
@@ -77,7 +85,13 @@ export function createPostService({db,home,config,prep,canUseXAccount=()=>false,
     r.operations.push({kind:'meta',fields,actor:actor(caller),at:new Date().toISOString()});r.revision++;save(r);return get(id);
   }
   function update(id,platform,input,caller) {
-    const r=raw(id);if(platform==='master'){for(const p of platforms)unlocked(r,p);r.master=manuscript(input);}else{if(!platforms.includes(platform))fail('INVALID_INPUT','不支持的平台');unlocked(r,platform);const edition=manuscript(input);r.editions[platform]=edition;}
+    const r=raw(id);if(platform==='master'){for(const p of platforms)unlocked(r,p);r.master=manuscript(input);}else{
+      if(!platforms.includes(platform))fail('INVALID_INPUT','不支持的平台');
+      unlocked(r,platform);
+      const edition=manuscript(input,platform==='x');
+      if(platform==='x'&&input.quoteUrl===undefined&&r.editions.x.quoteUrl)edition.quoteUrl=r.editions.x.quoteUrl;
+      r.editions[platform]=edition;
+    }
     r.operations.push({kind:'edit',platform,actor:actor(caller),at:new Date().toISOString()});r.revision++;save(r);return get(id);
   }
   function generate(id,requested=platforms,caller) {
@@ -97,6 +111,7 @@ export function createPostService({db,home,config,prep,canUseXAccount=()=>false,
         if(fs.statSync(resultFile).size>2e6)fail('GENERATION_FAILED','改稿结果过大');const result=JSON.parse(fs.readFileSync(resultFile,'utf8'));
         if(!result||Object.keys(result).length!==requested.length||Object.keys(result).some(p=>!requested.includes(p)))fail('GENERATION_FAILED','改稿结果平台不完整');
         const updates={};for(const p of requested){const value=result[p];if(!value||Object.keys(value).some(k=>!['title','content','topics','digest','author'].includes(k))||typeof value.title!=='string'||typeof value.content!=='string'||typeof value.digest!=='string'||typeof value.author!=='string'||!Array.isArray(value.topics))fail('GENERATION_FAILED','改稿结果字段不完整');if(/^【测试/.test(current.master.title)&&(!/^【测试/.test(value.title)||!value.content.includes('工作台改版测试稿，请勿发布')))fail('GENERATION_FAILED','改稿结果遗失测试标记');updates[p]=manuscript({...current.master,...value,cover:current.master.cover??current.master.images[0]??null});}
+        if(updates.x&&current.editions.x.quoteUrl)updates.x.quoteUrl=current.editions.x.quoteUrl;
         Object.assign(current.editions,updates);current.revision++;current.generation={...current.generation,state:'done',finishedAt:new Date().toISOString()};
       }catch(e){current.generation={...current.generation,state:'failed',code:e.code??'GENERATION_FAILED',error:e.code?e.message:'Codex 未返回有效完整 JSON；原稿和已有版本保留',finishedAt:new Date().toISOString()};}
       save(current);
