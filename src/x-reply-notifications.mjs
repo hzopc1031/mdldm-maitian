@@ -9,6 +9,12 @@ import { verifiedFollowUp } from './x-reply-followups.mjs';
 const feedUrl = 'https://x.com/notifications';
 export const notificationSource = 'x_notifications_all';
 const hour = 60 * 60_000;
+const replyWindowHours = 72;
+
+export function inReplyWindow(postedAt, now = Date.now()) {
+  const published = Date.parse(postedAt);
+  return published >= now - replyWindowHours * hour && published <= now;
+}
 
 // Only status cards in the selected All tab supply targets. Aggregate activity
 // rows (likes, reposts and follows) can contain unrelated profile or post links.
@@ -50,12 +56,12 @@ export async function readAllNotifications(page, handle, history, { now = Date.n
   const found = new Map();
   const anchors = new Set();
   const historyScan = history.historyScan ?? {};
-  const checkHistory = historyScan.since != null || historyScan.checkedAt == null || now - historyScan.checkedAt >= 12 * hour;
-  // Repeat overlapping 24-hour reads. After downtime or an incomplete pass,
-  // retain the earlier boundary while still collecting new notifications at the top.
-  const since = historyScan.since ?? Math.min(now - 24 * hour, historyScan.checkedAt ?? now);
+  const checkHistory = historyScan.windowHours !== replyWindowHours || historyScan.since != null ||
+    historyScan.checkedAt == null || now - historyScan.checkedAt >= 12 * hour;
+  // Keep page progress on partial passes. The age cutoff advances even after downtime.
+  const since = now - replyWindowHours * hour;
   const extra = Math.min(42, history.extraPages ?? 0);
-  const pages = Math.max(14 + extra, checkHistory ? (historyScan.pages ?? 32) : 0);
+  const pages = Math.max(14 + extra, checkHistory ? Math.max(96, historyScan.pages ?? 0) : 0);
   let overlap = false, stalled = 0, atEnd = false, olderPages = 0;
   for (let step = 0; step < pages; step++) {
     let view, panel;
@@ -75,7 +81,9 @@ export async function readAllNotifications(page, handle, history, { now = Date.n
           !Number.isFinite(Date.parse(card.createdAt))) continue;
       if (!anchors.has(card.id)) newTimes.push(Date.parse(card.createdAt));
       anchors.add(card.id);
-      found.set(card.id, { id:card.id, targetUrl:card.url, author:card.authorHandle, postedAt:card.createdAt, content:card.content });
+      if (inReplyWindow(card.createdAt, now)) {
+        found.set(card.id, { id:card.id, targetUrl:card.url, author:card.authorHandle, postedAt:card.createdAt, content:card.content });
+      }
     }
     if (checkHistory && newTimes.length) {
       // One old post can surface among current activity. Require two distinct
@@ -85,18 +93,19 @@ export async function readAllNotifications(page, handle, history, { now = Date.n
     atEnd = panel.empty || (!panel.loading && stalled >= 3 && size === anchors.size);
     const joinedOnPriorPage = overlap;
     overlap ||= [...visibleIds].some(id => previous.has(id));
-    if (atEnd || ((joinedOnPriorPage || !previous.size) && (!checkHistory || olderPages >= 2))) break;
+    if (atEnd || (checkHistory ? olderPages >= 2 : joinedOnPriorPage || !previous.size)) break;
     if (step + 1 < pages) {
       const moved = await page.evaluate(scrollXRead);
       stalled = moved || panel.loading || size !== anchors.size ? 0 : stalled + 1;
       await wait(moved ? 300 : 650);
     }
   }
-  const complete = overlap || atEnd || !previous.size;
+  const complete = overlap || atEnd || !previous.size || (checkHistory && olderPages >= 2);
   const historyComplete = !checkHistory || olderPages >= 2 || atEnd;
   let nextHistory = historyScan;
   if (checkHistory) {
-    nextHistory = historyComplete ? { checkedAt:now } : { ...historyScan, since, pages:pages + 24 };
+    nextHistory = historyComplete ? { checkedAt:now, windowHours:replyWindowHours }
+      : { ...historyScan, windowHours:replyWindowHours, since, pages:pages + 24 };
   }
   const headIds = [...anchors].slice(0, 12);
   return { cards:[...found.values()], headIds:complete && headIds.length ? headIds : [...previous],

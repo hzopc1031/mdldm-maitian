@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { commentUrl } from '../src/comment-service.mjs';
-import { notificationReply, notificationSource, readAllNotifications, readNotificationReply } from '../src/x-reply-notifications.mjs';
+import { inReplyWindow, notificationReply, notificationSource, readAllNotifications, readNotificationReply } from '../src/x-reply-notifications.mjs';
 
 const owner = 'pursuit66666';
 const card = (author, id, cell, changes = {}) => ({
@@ -46,13 +46,19 @@ const feedPage = {
 };
 const now = Date.UTC(2026,11,1,12);
 const options = { now, wait:async () => {} };
-const feed = await readAllNotifications(feedPage, owner, {headIds:[first.id], historyScan:{checkedAt:now}}, options);
+const feed = await readAllNotifications(feedPage, owner, {headIds:[first.id], historyScan:{checkedAt:now,windowHours:72}}, options);
 assert.deepEqual(feed.cards.map(c => c.id), [first.id,next.id]);
 assert.equal(feed.reachedCheckpoint,true);
 assert.deepEqual(feed.headIds,[first.id,next.id]);
 await assert.rejects(readAllNotifications({goto:async()=>{},evaluate:async () => ({handle:'other'})}, owner, {}), {code:'IDENTITY'});
 
 const hour = 3600_000;
+assert.equal(inReplyWindow(new Date(now - 72 * hour).toISOString(), now),true);
+assert.equal(inReplyWindow(new Date(now - 72 * hour - 1).toISOString(), now),false);
+assert.equal(inReplyWindow(undefined,now),false);
+assert.equal(inReplyWindow(new Date(now + 1).toISOString(),now),false);
+const freshOnOldPost = resolve([{...root,createdAt:new Date(now - 15 * 24 * hour).toISOString()},first]);
+assert.equal(inReplyWindow(freshOnOldPost.candidate.postedAt,now),true);
 const historyCard = (id, hoursAgo) => card('reader', id, 0, {createdAt:new Date(now - hoursAgo * hour).toISOString()});
 function historyPage(rows, loadingAtEnd = false) {
   let i = 0;
@@ -70,21 +76,25 @@ function historyPage(rows, loadingAtEnd = false) {
     },
   };
 }
-const oldRows = [0,0.5,27,2,3,4,8,24.1,25,28].map((age,i) => historyCard(300+i,age));
-for (const history of [{}, {headIds:['301']}, {headIds:['301'], historyScan:{checkedAt:now - 12*hour}}]) {
+const oldRows = [0,0.5,80,2,3,4,30,71.9,72,72.1,75,80].map((age,i) => historyCard(300+i,age));
+for (const history of [{}, {headIds:['301'],historyScan:{checkedAt:now}},
+  {headIds:['301'],historyScan:{checkedAt:now-12*hour,windowHours:72}},
+  {headIds:['ancient'],historyScan:{since:now-168*hour,pages:48}}]) {
   const recovery = await readAllNotifications(historyPage(oldRows),owner,history,options);
-  assert.deepEqual(recovery.cards.map(c=>c.id),oldRows.slice(0,9).map(c=>c.id));
+  assert.deepEqual(recovery.cards.map(c=>c.id),['300','301','303','304','305','306','307','308']);
   assert.equal(recovery.historyComplete,true);
-  assert.deepEqual(recovery.historyScan,{checkedAt:now});
+  assert.equal(recovery.reachedCheckpoint,true);
+  assert.deepEqual(recovery.historyScan,{checkedAt:now,windowHours:72});
 }
-const burst = Array.from({length:38},(_,i)=>historyCard(500+i,i < 35 ? i/2 : i));
+const burst = Array.from({length:102},(_,i)=>historyCard(500+i,i < 99 ? i/2 : i));
 const partial = await readAllNotifications(historyPage(burst),owner,{headIds:['501']},options);
 assert.equal(partial.reachedCheckpoint,true);
 assert.equal(partial.historyComplete,false);
-assert.equal(partial.historyScan.since,now - 24*hour);
+assert.equal(partial.historyScan.since,now - 72*hour);
 const resumed = await readAllNotifications(historyPage(burst),owner,partial,{...options,now:now + hour});
 assert.equal(resumed.historyComplete,true);
-assert.ok(resumed.cards.some(c=>c.id === '535'));
+assert.ok(resumed.cards.some(c=>c.id === '598'));
+assert.ok(resumed.cards.every(c=>inReplyWindow(c.postedAt,now+hour)));
 const short = [historyCard(700,1),historyCard(701,2)];
 assert.equal((await readAllNotifications(historyPage(short),owner,{},options)).historyComplete,true);
 assert.equal((await readAllNotifications(historyPage(short,true),owner,{},options)).historyComplete,false);
