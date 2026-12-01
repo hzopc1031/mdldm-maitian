@@ -3,6 +3,7 @@ import {readFile, mkdir, open, writeFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
+import {xWeightedCount} from '../src/platform-rules.mjs';
 
 const base = 'http://127.0.0.1:18787';
 const endpoint = '/api/prep/posts';
@@ -15,6 +16,7 @@ export function validate(input) {
       || new Set(topics.map(clean)).size !== 3) fail('请输入三个不同的候选话题。');
   if (!Number.isInteger(pick) || pick<1 || pick>3 || !clean(reason) || reason.length>240) fail('必须给出选题序号（1–3）和一句理由。');
   if (!clean(content) || !clean(column)) fail('缺少已选话题的 X 正文或麦田栏目。');
+  if (xWeightedCount(clean(content))>280) fail('X 网页草稿仅试运行普通帖子：正文须在 280 加权字符内。');
   if (!/^@?[a-z0-9_]{1,15}$/i.test(clean(account))) fail('请明确指定 X 账号。');
   if (!/^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,159}$/.test(sessionId??'')) fail('请填真实会话 ID。');
   const runtime = input.runtime ?? 'other', name = input.agentName ?? 'Egg Agent';

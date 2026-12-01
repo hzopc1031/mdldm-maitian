@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import {run,validate} from './x-agent-draft.mjs';
 const input={topics:['甲','乙','丙'],pick:2,reason:'理由',content:'正文',account:'@demo',column:'AI实战详解',sessionId:'fixture-1'};
 for(const change of [{topics:['甲','甲','丙']},{topics:['甲','乙']},{pick:4},{account:''},{mode:'publish'}]) assert.throws(()=>validate({...input,...change}));
+assert.throws(()=>validate({...input,content:'测'.repeat(141)}),/280/);
+assert.doesNotThrow(()=>validate({...input,content:'测'.repeat(140)}));
 const contract={version:4,fillModes:['draft','publish'],xPublishAccounts:[{handle:'demo',id:'x-demo'}],columns:[{name:input.column}]};
 function mock({terminal='draft_saved',evidence={savedAsDraft:true,submitted:false},checkState='prepared',target='x-demo',createError}={}) {
   const calls=[]; const timeline=[];
