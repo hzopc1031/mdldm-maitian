@@ -39,3 +39,16 @@ export function replyRoots(ledgers, manual, handle) {
   }
   return [...roots.values()].sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt));
 }
+
+export function replyRootGroup(roots, cursor, checkedUrls = []) {
+  const checked = new Set(checkedUrls);
+  const start = Math.max(0, roots.findIndex(row => row.verifiedUrl === cursor));
+  const ordered = [...roots.slice(start), ...roots.slice(0, start)];
+  const available = ordered.filter(row => !checked.has(row.verifiedUrl));
+  const selected = available.slice(0, 5);
+  const last = selected.at(-1);
+  const nextCursor = last
+    ? ordered[(ordered.indexOf(last) + 1) % ordered.length].verifiedUrl
+    : cursor;
+  return { selected, nextCursor, hasMore: selected.length < available.length };
+}
