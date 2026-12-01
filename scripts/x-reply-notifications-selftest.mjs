@@ -44,11 +44,50 @@ const feedPage = {
     }
   },
 };
-const feed = await readAllNotifications(feedPage, owner, {headIds:[first.id]});
+const now = Date.UTC(2026,11,1,12);
+const options = { now, wait:async () => {} };
+const feed = await readAllNotifications(feedPage, owner, {headIds:[first.id], historyScan:{checkedAt:now}}, options);
 assert.deepEqual(feed.cards.map(c => c.id), [first.id,next.id]);
 assert.equal(feed.reachedCheckpoint,true);
 assert.deepEqual(feed.headIds,[first.id,next.id]);
 await assert.rejects(readAllNotifications({goto:async()=>{},evaluate:async () => ({handle:'other'})}, owner, {}), {code:'IDENTITY'});
+
+const hour = 3600_000;
+const historyCard = (id, hoursAgo) => card('reader', id, 0, {createdAt:new Date(now - hoursAgo * hour).toISOString()});
+function historyPage(rows, loadingAtEnd = false) {
+  let i = 0;
+  return {
+    async goto() { i = 0; },
+    async evaluate(fn) {
+      const c = rows[i];
+      switch (fn.name) {
+        case 'visibleXIdentity': return {handle:owner};
+        case 'xReadView': return {url:'https://x.com/notifications', cards:[c]};
+        case 'notificationPanel': return {all:true, rows:1, loading:loadingAtEnd && i === rows.length - 1, postIds:[c.id]};
+        case 'scrollXRead': if (i === rows.length - 1) return false; i++; return true;
+        default: throw Error('Unexpected page operation ' + fn.name);
+      }
+    },
+  };
+}
+const oldRows = [0,0.5,27,2,3,4,8,24.1,25,28].map((age,i) => historyCard(300+i,age));
+for (const history of [{}, {headIds:['301']}, {headIds:['301'], historyScan:{checkedAt:now - 12*hour}}]) {
+  const recovery = await readAllNotifications(historyPage(oldRows),owner,history,options);
+  assert.deepEqual(recovery.cards.map(c=>c.id),oldRows.slice(0,9).map(c=>c.id));
+  assert.equal(recovery.historyComplete,true);
+  assert.deepEqual(recovery.historyScan,{checkedAt:now});
+}
+const burst = Array.from({length:38},(_,i)=>historyCard(500+i,i < 35 ? i/2 : i));
+const partial = await readAllNotifications(historyPage(burst),owner,{headIds:['501']},options);
+assert.equal(partial.reachedCheckpoint,true);
+assert.equal(partial.historyComplete,false);
+assert.equal(partial.historyScan.since,now - 24*hour);
+const resumed = await readAllNotifications(historyPage(burst),owner,partial,{...options,now:now + hour});
+assert.equal(resumed.historyComplete,true);
+assert.ok(resumed.cards.some(c=>c.id === '535'));
+const short = [historyCard(700,1),historyCard(701,2)];
+assert.equal((await readAllNotifications(historyPage(short),owner,{},options)).historyComplete,true);
+assert.equal((await readAllNotifications(historyPage(short,true),owner,{},options)).historyComplete,false);
 
 let detailReads = 0;
 const detailPage = {

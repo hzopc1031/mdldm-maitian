@@ -8,6 +8,7 @@ import { verifiedFollowUp } from './x-reply-followups.mjs';
 
 const feedUrl = 'https://x.com/notifications';
 export const notificationSource = 'x_notifications_all';
+const hour = 60 * 60_000;
 
 // Only status cards in the selected All tab supply targets. Aggregate activity
 // rows (likes, reposts and follows) can contain unrelated profile or post links.
@@ -30,7 +31,8 @@ export function notificationPanel() {
     const id = time?.closest('a[href]')?.href?.match(/^https:\/\/x\.com\/[a-z0-9_]{1,15}\/status\/([1-9]\d{0,24})$/i)?.[1];
     if (id) postIds.push(id);
   }
-  return { all, rows: rows.length, empty: Boolean(column?.querySelector('[data-testid="emptyState"]')), postIds };
+  const loading = [...(column?.querySelectorAll('[role="progressbar"]') ?? [])].some(visible);
+  return { all, rows: rows.length, empty: Boolean(column?.querySelector('[data-testid="emptyState"]')), loading, postIds };
 }
 
 async function readView(page, handle) {
@@ -42,16 +44,19 @@ async function readView(page, handle) {
   return current === handle ? view : null;
 }
 
-export async function readAllNotifications(page, handle, history) {
+export async function readAllNotifications(page, handle, history, { now = Date.now(), wait = delay } = {}) {
   await page.goto(feedUrl);
   const previous = new Set(history.headIds ?? []);
   const found = new Map();
   const anchors = new Set();
-  // On first use, start with a recent window. A burst crossing the checkpoint
-  // increases the next read depth while retaining the last confirmed checkpoint.
+  const historyScan = history.historyScan ?? {};
+  const checkHistory = historyScan.since != null || historyScan.checkedAt == null || now - historyScan.checkedAt >= 12 * hour;
+  // Repeat overlapping 24-hour reads. After downtime or an incomplete pass,
+  // retain the earlier boundary while still collecting new notifications at the top.
+  const since = historyScan.since ?? Math.min(now - 24 * hour, historyScan.checkedAt ?? now);
   const extra = Math.min(42, history.extraPages ?? 0);
-  const pages = previous.size ? 14 + extra : 5;
-  let overlap = false, stalled = 0, complete = false;
+  const pages = Math.max(14 + extra, checkHistory ? (historyScan.pages ?? 32) : 0);
+  let overlap = false, stalled = 0, atEnd = false, olderPages = 0;
   for (let step = 0; step < pages; step++) {
     let view, panel;
     for (let attempt = 0; attempt < 16; attempt++) {
@@ -60,28 +65,43 @@ export async function readAllNotifications(page, handle, history) {
       if (view?.unavailable) throw Error('X 全部通知暂不可读取');
       if (view?.url === feedUrl && panel.all && (panel.rows || panel.empty)) break;
       if (attempt === 15) throw Error('未读回目标账号的全部通知标签');
-      await delay(350);
+      await wait(350);
     }
     const visibleIds = new Set(panel.postIds);
     const size = anchors.size;
+    const newTimes = [];
     for (const card of view.cards) {
       if (!visibleIds.has(card.id) || card.ad || card.isRetweet || card.authorHandle === handle ||
           !Number.isFinite(Date.parse(card.createdAt))) continue;
+      if (!anchors.has(card.id)) newTimes.push(Date.parse(card.createdAt));
       anchors.add(card.id);
       found.set(card.id, { id:card.id, targetUrl:card.url, author:card.authorHandle, postedAt:card.createdAt, content:card.content });
     }
-    if (overlap || panel.empty || (stalled >= 2 && size === anchors.size)) { complete = true; break; }
-    overlap = [...visibleIds].some(id => previous.has(id));
+    if (checkHistory && newTimes.length) {
+      // One old post can surface among current activity. Require two distinct
+      // groups below the time boundary, without any intervening newer cards.
+      olderPages = newTimes.every(time => time < since) ? olderPages + 1 : 0;
+    }
+    atEnd = panel.empty || (!panel.loading && stalled >= 3 && size === anchors.size);
+    const joinedOnPriorPage = overlap;
+    overlap ||= [...visibleIds].some(id => previous.has(id));
+    if (atEnd || ((joinedOnPriorPage || !previous.size) && (!checkHistory || olderPages >= 2))) break;
     if (step + 1 < pages) {
       const moved = await page.evaluate(scrollXRead);
-      stalled = moved ? 0 : stalled + 1;
-      await delay(moved ? 300 : 650);
+      stalled = moved || panel.loading || size !== anchors.size ? 0 : stalled + 1;
+      await wait(moved ? 300 : 650);
     }
   }
-  complete ||= overlap || !previous.size;
+  const complete = overlap || atEnd || !previous.size;
+  const historyComplete = !checkHistory || olderPages >= 2 || atEnd;
+  let nextHistory = historyScan;
+  if (checkHistory) {
+    nextHistory = historyComplete ? { checkedAt:now } : { ...historyScan, since, pages:pages + 24 };
+  }
   const headIds = [...anchors].slice(0, 12);
   return { cards:[...found.values()], headIds:complete && headIds.length ? headIds : [...previous],
-    extraPages:complete ? 0 : Math.min(42, extra + 8), reachedCheckpoint:complete };
+    extraPages:complete ? 0 : Math.min(42, extra + 8), reachedCheckpoint:complete,
+    historyScan:nextHistory, historyComplete };
 }
 
 // An @mention on a standalone or third-party post is visible in All too.
