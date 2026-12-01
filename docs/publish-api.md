@@ -163,6 +163,6 @@ request.json 的建稿例子（`column`、`scheduledAt`、`actor` 三项必填�
 
 ### X 首次发布的单次恢复
 
-已有首次失败记录时，先核对实际原帖。若 Chrome 在进入编辑器前退出，或 `Runtime.evaluate` 超时时当次编辑器记录仍处于 `fill-text` 且无提交标记，可向原稿发送 `type:fill`、`platform:x`、`mode:publish`，并带原账户、原稿 ID 和 `retryFailedAt`。该时间必须是首次失败的 `finishedAt`。成功接受请求后会在同一准备记录追加第二次操作。
+已有首次失败记录时，先核对实际原帖。Chrome 在进入编辑器前退出、`Runtime.evaluate` 超时时当次编辑器记录仍处于 `fill-text`，以及身份或唯一编辑框核验失败且当次编辑器记录仍处于 `open-new-editor`，均可凭未提交证据沿原稿恢复。请求传入 `type:fill`、`platform:x`、`mode:publish`、原账户、原稿 ID 和 `retryFailedAt`。该时间必须是首次失败的 `finishedAt`。成功接受请求后会在同一准备记录追加第二次操作。身份或唯一编辑框未核实的场景由用户明确授权后手动触发。
 
 新发帖在首次填写超时且有本次执行的未提交证据时，工作台等原专用 Chrome 释放后自行恢复一次。进入发布阶段、证据缺失或已有第二次操作时，结果仍未知就沿原记录只读核验。调用方以公开原帖为准。

@@ -19,8 +19,11 @@ import {skillText,skillError,stderrTail} from './prep-skill-errors.mjs';
 import {accountId,xAccountConfig} from './x-accounts.mjs';
 
 export const BROWSER_BLOCK = '此平台的专用浏览器操作已由本地配置停用；不会改用其它账号、profile 或旧发布引擎。';
-function xTextTimeoutBeforeSubmit(folder, operation, finishedAt, error) {
-  if (error !== 'CDP 超时：Runtime.evaluate') return null;
+function xFailureBeforeSubmit(folder, operation, finishedAt, error, allowUnverifiedEditor = false) {
+  let stage;
+  if (error === 'CDP 超时：Runtime.evaluate') stage = 'fill-text';
+  else if (allowUnverifiedEditor && error === '未核实 X 登录身份或唯一编辑框') stage = 'open-new-editor';
+  else return null;
   const started = Date.parse(operation.startedAt);
   const finished = Date.parse(finishedAt);
   if (!Number.isFinite(started) || !Number.isFinite(finished)) return null;
@@ -30,10 +33,13 @@ function xTextTimeoutBeforeSubmit(folder, operation, finishedAt, error) {
     const editor = JSON.parse(fs.readFileSync(file, 'utf8'));
     const opened = Date.parse(editor.at);
     // The editor records each stage before proceeding, including before clicking Publish.
-    if (editor.stage !== 'fill-text' || editor.submitted !== false || editor.publishStartedAt ||
-        editor.publishUrl || editor.after || editor.before !== path.join(folder, 'x-editor-before.png') ||
-        !fs.existsSync(editor.before) || !Number.isFinite(opened) ||
+    if (editor.stage !== stage || editor.submitted !== false || editor.publishStartedAt ||
+        editor.publishUrl || editor.after || !Number.isFinite(opened) ||
         opened < started || written < opened || written > finished) return null;
+    if (stage === 'fill-text' && (editor.before !== path.join(folder, 'x-editor-before.png') ||
+        !fs.existsSync(editor.before))) return null;
+    if (stage === 'open-new-editor' && (editor.before || !Number.isInteger(editor.pid) || editor.pid <= 0 ||
+        !Number.isInteger(editor.existingTabs) || editor.existingTabs < 0)) return null;
     return { stage: editor.stage, editorStartedAt: editor.at, recordedAt: new Date(written).toISOString() };
   } catch {
     return null;
@@ -281,7 +287,7 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
     if (kind==='draft' && !cap.draft?.supported) throw new Error(cap.draft?.label||'X 草稿未启用');
     const file = jobFile(r.id);
     const folder = path.dirname(file);
-    let timeoutProof;
+    let preSubmitProof;
     if (retryFailedAt !== undefined) {
       const previous = r.operations?.[0];
       if (kind !== 'publish' || !scoped._xAccountRoute || r.state !== 'unknown' ||
@@ -292,8 +298,8 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
       }
       const earlyExit = r.error === '本次 Chrome 进程提前退出；拒绝复用其他浏览器' &&
         !fs.existsSync(path.join(folder, 'x-editor.json'));
-      timeoutProof = previous.error === r.error && xTextTimeoutBeforeSubmit(folder, previous, retryFailedAt, r.error);
-      if (!earlyExit && !timeoutProof) {
+      preSubmitProof = previous.error === r.error && xFailureBeforeSubmit(folder, previous, retryFailedAt, r.error, true);
+      if (!earlyExit && !preSubmitProof) {
         throw new Error('仅可恢复有证据确认未提交的首次 X 发布');
       }
     } else {
@@ -310,7 +316,7 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
     if(scoped._xAccountRoute&&kind==='execute')throw Error('新增X账户请选择存草稿或明确发布，避免关闭窗口后丢失未保存正文');
     const profile = scoped.publishPrep.x.browserProfile, port=scoped.publishPrep.x.browserPort??9336;
     if (retryFailedAt !== undefined) r.operations[0].error ??= r.error;
-    if (timeoutProof) r.operations[0].preSubmitFailure = timeoutProof;
+    if (preSubmitProof) r.operations[0].preSubmitFailure = preSubmitProof;
     function beginOperation(retryAt) {
       r.state = 'running';
       r.kind = kind;
@@ -338,7 +344,7 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
         } catch (error) {
           const finishedAt = new Date().toISOString();
           const proof = kind === 'publish' && scoped._xAccountRoute && r.operations.length === 1 &&
-            xTextTimeoutBeforeSubmit(folder, operation, finishedAt, error.message);
+            xFailureBeforeSubmit(folder, operation, finishedAt, error.message);
           if (!proof) throw error;
           Object.assign(operation, { state: 'unknown', error: error.message, finishedAt, preSubmitFailure: proof });
           // withL1Browser releases the first attempt's Chrome before the error reaches here.

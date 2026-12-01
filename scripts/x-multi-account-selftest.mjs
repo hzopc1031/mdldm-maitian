@@ -80,14 +80,16 @@ try{
  assert.throws(()=>observe(b.id,'TravelDemo','101',999,999),/另一账户/);assert.equal(xFollowerRows(db,'TravelDemo').at(-1).total,30);
  assert.equal(prepCapabilities(xAccountConfig({...config,publishPrep:{x:{browserExecution:false}}},a.id,db)).x.browserEnabled,false);
  const calls = [];
- let wrongReceipt = false, closedBeforeEditor = false, timeoutStages = [];
+ let wrongReceipt = false, closedBeforeEditor = false, composerUnverified = false, timeoutStages = [];
  const timeout = 'CDP 超时：Runtime.evaluate';
+ const composerError = '未核实 X 登录身份或唯一编辑框';
  function writeEditorEvidence(dir, stage, at = new Date()) {
   const before = path.join(dir, 'x-editor-before.png');
   const file = path.join(dir, 'x-editor.json');
-  fs.writeFileSync(before, '');
+  if (stage !== 'open-new-editor') fs.writeFileSync(before, '');
   fs.writeFileSync(file, JSON.stringify({
-   at: at.toISOString(), before, stage, submitted: false,
+   at: at.toISOString(), stage, submitted: false,
+   ...(stage === 'open-new-editor' ? { pid: 123, existingTabs: 2 } : { before }),
    ...(stage === 'publish' ? { publishStartedAt: at.toISOString() } : {}),
   }));
   fs.utimesSync(file, at, at);
@@ -95,6 +97,10 @@ try{
  const prep=createPrepService({db,home:folder,root:folder,config,canUseXAccount:id=>[a.id,b.id].includes(id),runX:async input=>{
   calls.push(input);
   if (closedBeforeEditor) throw new Error('本次 Chrome 进程提前退出；拒绝复用其他浏览器');
+  if (composerUnverified) {
+   writeEditorEvidence(input.folder, 'open-new-editor');
+   throw new Error(composerError);
+  }
   if (timeoutStages.length) {
    const stage = timeoutStages.shift();
    if (stage) writeEditorEvidence(input.folder, stage);
@@ -163,6 +169,30 @@ try{
  assert.equal(prep.get(historical.id).state, 'published');
  assert.equal(prep.get(historical.id).operations[1].retryFailedAt, first.finishedAt);
  assert.equal(prep.get(historical.id).operations[0].preSubmitFailure.stage, 'fill-text');
+
+ const unopened = prep.create({platform:'x',content:'未确认编辑器的原稿',accountId:a.id});
+ composerUnverified = true;
+ const beforeComposer = calls.length;
+ prep.start(unopened.id,'publish',undefined,undefined,a.id); await nextTurn();
+ const unavailable = prep.get(unopened.id);
+ assert.equal(unavailable.state, 'unknown');
+ assert.equal(calls.length, beforeComposer + 1);
+ assert.equal(unavailable.operations[0].error, composerError);
+ const composerDir = path.dirname(prep.jobFile(unopened.id));
+ const composerAt = new Date(unavailable.operations[0].startedAt);
+ writeEditorEvidence(composerDir, 'publish', composerAt);
+ assert.throws(()=>prep.start(unopened.id,'publish',undefined,undefined,a.id,unavailable.finishedAt),/确认未提交/);
+ writeEditorEvidence(composerDir, 'open-new-editor', new Date(composerAt - 1000));
+ assert.throws(()=>prep.start(unopened.id,'publish',undefined,undefined,a.id,unavailable.finishedAt),/确认未提交/);
+ writeEditorEvidence(composerDir, 'open-new-editor', composerAt);
+ composerUnverified = false;
+ prep.start(unopened.id,'publish',undefined,undefined,a.id,unavailable.finishedAt); await nextTurn();
+ const resumed = prep.get(unopened.id);
+ assert.equal(resumed.state, 'published');
+ assert.equal(resumed.operations[0].preSubmitFailure.stage, 'open-new-editor');
+ assert.equal(resumed.operations[1].retryFailedAt, unavailable.finishedAt);
+ assert.equal(calls.length, beforeComposer + 2);
+ assert.throws(()=>prep.start(unopened.id,'publish',undefined,undefined,a.id,unavailable.finishedAt),/确认未提交/);
  const proof={ok:true,platform:'x',account:'TravelDemo',url:'https://x.com/TravelDemo/status/777',checkedAt:captured};assert.throws(()=>writePreparationLink(db,pa.id,proof),/账户不一致/);
  const posts=createPostService({db,home:folder,config,prep,canUseXAccount:id=>[a.id,b.id].includes(id)}),actor={runtime:'codex',sessionId:'offline-only'};
  const post=posts.create({content:'平台原稿账户路由'},actor,{accountId:b.id,column:'AI实战详解',scheduledAt:new Date(Date.now()+36e5).toISOString()});
