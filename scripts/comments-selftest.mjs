@@ -83,6 +83,8 @@ try{
  const card=(url,content='public context')=>({...commentUrl(url),content,createdAt:new Date().toISOString()});
  const root=card(task.root.url),parent=card(task.target.url),reply=card('https://x.com/WorkDemo/status/999',task.content);
  let submits=0,intents=0,typed='',currentUrl='',opened=false,afterSubmit=false,identityHandle=task.account,readers=0,readerUrl='',proofReads=0,candidateSaved=false;
+ let targetReads=0,wrongRoot=false;
+ const otherRoot=card('https://x.com/OtherOwner/status/910');
  const reader={goto:async url=>{readerUrl=url;},screenshot:async()=>{},evaluate:async fn=>{
   if(fn.name==='visibleXIdentity')return {handle:identityHandle,url:readerUrl,login:false};
   if(fn.name==='commentPageView'){proofReads++;return {url:readerUrl,cards:proofReads<3?[reply]:[root,parent,reply],toastUrls:[]};}
@@ -90,15 +92,22 @@ try{
  }};
  const page={withReadOnlyPage:async fn=>{assert.equal(candidateSaved,true);assert.equal(reader.type,undefined);readers++;return fn(reader);},goto:async url=>{assert.equal(afterSubmit,false,'Never navigate submitted composer');currentUrl=url;},type:async text=>{typed=text;},screenshot:async()=>{},evaluate:async(fn,...args)=>{
   if(fn.name==='visibleXIdentity')return {handle:identityHandle,url:currentUrl,login:false};
-  if(fn.name==='commentPageView')return {url:currentUrl,cards:[root,parent,...(afterSubmit?[reply]:[])],toastUrls:afterSubmit?[reply.url]:[]};
-  if(fn.name==='openCommentTarget'){opened=true;return true;}
+  if(fn.name==='commentPageView'){
+   if(!afterSubmit)targetReads++;
+   const cards=wrongRoot?[otherRoot,parent]:targetReads<3?[parent]:[root,parent,...(afterSubmit?[reply]:[])];
+   return {url:currentUrl,cards,toastUrls:afterSubmit?[reply.url]:[]};
+  }
+  if(fn.name==='openCommentTarget'){assert.equal(targetReads,3,'wait for target ancestors before opening');opened=true;return true;}
   if(fn.name==='commentComposer'){assert.equal(opened,true);assert.equal(args[5].id,parent.id);assert.equal(args[5].content,parent.content);const action=args[4];if(action==='focus')return true;if(action==='submit'){assert.equal(typed,task.content);submits++;afterSubmit=true;return true;}return {ready:typed===task.content};}
   throw Error('Unexpected DOM function '+fn.name);
  }};
  const opts={config,db,withPage:async(r,c,fn)=>fn(page),wait:async()=>{}};
  const ctx={folder:home,beforeSubmit:()=>{intents++;},onStage:()=>{},onCandidate:url=>{assert.equal(url,reply.url.toLowerCase());candidateSaved=true;}};
  const proof=await executeXComment(task,ctx,opts);assert.equal(proof.verified,true);assert.equal(proof.parentId,'200');assert.equal(proof.rootId,'100');assert.equal(submits,1);assert.equal(intents,1);assert.equal(readers,1);assert.equal(proofReads,3,'wait for complete ancestors, not just reply');
- afterSubmit=false;identityHandle='OtherAccount';await assert.rejects(executeXComment(task,ctx,opts),/账户不符/);assert.equal(submits,1);
+ afterSubmit=false;opened=false;wrongRoot=true;
+ await assert.rejects(executeXComment(task,ctx,opts),error=>error.safeBeforeSubmit===true&&/原帖关系/.test(error.message));
+ assert.equal(opened,false);assert.equal(intents,1);assert.equal(submits,1);
+ wrongRoot=false;identityHandle='OtherAccount';await assert.rejects(executeXComment(task,ctx,opts),/账户不符/);assert.equal(submits,1);
  assert.throws(()=>verifyCommentContext({url:reply.url,cards:[root,reply]},task,reply.url),/直接回复/);
  assert.throws(()=>verifyCommentContext({url:task.target.url,cards:[parent]},task),/原帖关系/);
  assert.throws(()=>verifyCommentContext({url:reply.url,cards:[root,parent,{...reply,content:'wrong'}]},task,reply.url),/全文/);

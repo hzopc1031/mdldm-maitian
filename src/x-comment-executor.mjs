@@ -149,8 +149,17 @@ export async function executeXComment(task,{folder,beforeSubmit,onStage=()=>{},o
   };
   onStage('checking_account');await page.goto('https://x.com/home');await identity('https://x.com/home');
   onStage('checking_target');await page.goto(task.target.url);await identity(task.target.url);
-  const initial=await until(async()=>{const v=await page.evaluate(commentPageView);if(v.cards.some(c=>c.id===task.target.id))return v;},'目标页面未提供可核验的主对象');
-  const target=verifyCommentContext(initial,task),root=initial.cards.find(c=>c.id===task.root.id&&c.handle===task.root.handle);
+  // X can render the focused reply before its ancestors. Require the full
+  // proof before opening the composer, just as we do for the public receipt.
+  let initial,target,contextError;
+  for(let i=0;i<20;i++){
+   const view=await page.evaluate(commentPageView);
+   try{target=verifyCommentContext(view,task);initial=view;break;}
+   catch(error){contextError=error;}
+   if(i<19)await wait(300);
+  }
+  if(!initial)throw contextError;
+  const root=initial.cards.find(c=>c.id===task.root.id&&c.handle===task.root.handle);
   await onContext({root,target});
   if(initial.cards.some(c=>c.handle===task.account.toLowerCase()&&c.content===task.content))throw Object.assign(Error('目标页已有本账号相同正文的评论，请核对原评论，未发送'),{code:'POSSIBLE_EXISTING'});
   const oldIds=new Set(initial.cards.map(c=>c.id)),oldToasts=new Set(initial.toastUrls);
