@@ -42,9 +42,9 @@
 
 ## 只存草稿（mode:draft）
 
-`fill` 使用 `mode:"draft"` 时，只把稿件存进平台草稿箱。X 保存后会在独立窗口重开账号草稿箱，以唯一全文匹配的草稿和已载入附件核验结果。无法确认时仍返回 `unknown`，保留此次操作证据。
+`fill` 使用 `mode:"draft"` 时，只把稿件存进平台草稿箱。X 保存后会在独立窗口按唯一全文或明确截断的长文预览定位原稿，再重开核对完整正文和已载入附件。发布核验会尝试展开同一原帖详情，仅将实际目标与原稿完全相同的短链接还原后比对全文。无法确认时返回 `unknown`，`evidence.verificationCheck` 保留已读取的失配项。
 
-X 若在填写前发现该账户已有编辑页，返回 `state:"failed"`、`code:"X_EDITOR_OCCUPIED"` 和 `evidence.submitted:false`。此时没有创建本轮编辑页或发送内容。已经确认保存或发布的操作会关闭本轮自建编辑页，原有窗口和未确认的稿件由本人核对。
+X 若在填写前发现该账户已有编辑页，返回 `state:"failed"`、`code:"X_EDITOR_OCCUPIED"` 和 `evidence.submitted:false`。此时没有创建本轮编辑页或发送内容。保存和发布完成后均清理本轮创建的页面，原有窗口保留。回执中 `evidence.editorClosed` 和 `evidence.readerClosed` 记录对应页面是否关闭。关闭未确认时回执同时记录清理错误，原平台核验结果仍有效。
 
 | 平台 | 草稿 | 说明 |
 | --- | --- | --- |

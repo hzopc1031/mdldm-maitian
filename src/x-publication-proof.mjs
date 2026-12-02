@@ -23,26 +23,78 @@ export function xPublishedCards(){
   if(u.origin!=='https://x.com'||!m)continue;
   const header=[...article.querySelectorAll('[data-testid="User-Name"]')].find(e=>visible(e)&&own(e));
   const author=header?[...header.querySelectorAll('a[href]')].filter(visible).map(e=>new URL(e.href,location.href).pathname.match(/^\/([A-Za-z0-9_]{1,15})$/)?.[1]).find(Boolean):null;
-  const body=renderedXText([...article.querySelectorAll('[data-testid="tweetText"]')].find(own));
+  const body=[...article.querySelectorAll('[data-testid="tweetText"]')].find(own);
+  const links=body?[...body.querySelectorAll('a[href]')].filter(visible).map(a=>({href:a.href,label:renderedXText(a)})):[];
+  const truncated=[...article.querySelectorAll('[data-testid="tweet-text-show-more-link"]')].some(e=>visible(e)&&own(e));
   const photos=[...article.querySelectorAll('[data-testid="tweetPhoto"]')].filter(e=>visible(e)&&own(e));
   const context=[...article.querySelectorAll('[data-testid="socialContext"],[data-testid="replyingTo"]')].filter(e=>visible(e)&&own(e)).map(e=>e.innerText).join(' ');
   const reply=[...article.querySelectorAll('[data-testid="replyingTo"],div,span')].some(e=>visible(e)&&own(e)&&!e.closest('[data-testid="tweetText"]')&&!e.querySelector('[data-testid="tweetText"]')&&/^(?:Replying to\s+@|回复\s*@|返信先[:：])/i.test((e.innerText||'').trim()));
-  cards.push({id:m[2],url:`https://x.com/${m[1]}/status/${m[2]}`,author,permalinkAuthor:m[1],text:body,imageCount:photos.length,createdAt:time.getAttribute('datetime'),repost:/reposted|retweeted|转帖|转发了/i.test(context),reply});
+  cards.push({id:m[2],url:u.origin+'/'+m[1]+'/status/'+m[2],author,permalinkAuthor:m[1],text:renderedXText(body),links,truncated,imageCount:photos.length,createdAt:time.getAttribute('datetime'),repost:/reposted|retweeted|转帖|转发了/i.test(context),reply});
  }
  return cards;
 }
+// Expand only the post currently being verified.
+export function expandXPost(postUrl){
+ if(location.origin!=='https://x.com'||location.pathname.toLowerCase()!==new URL(postUrl).pathname.toLowerCase())return false;
+ const visible=e=>e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';
+ const isPost=e=>e&&e.origin==='https://x.com'&&e.pathname.toLowerCase()===location.pathname.toLowerCase();
+ const matches=[];
+ for(const article of document.querySelectorAll('article')){
+  const own=e=>e.closest('article')===article&&!e.closest('[data-testid="quoteTweet"],div[role="link"]');
+  if(![...article.querySelectorAll('time')].some(e=>visible(e)&&own(e)&&isPost(e.closest('a[href]'))))continue;
+  matches.push(...[...article.querySelectorAll('[data-testid="tweet-text-show-more-link"]')].filter(e=>{
+   const link=e.closest('a[href]');
+   return visible(e)&&own(e)&&(link?isPost(link):e.matches('button,[role="button"]'));
+  }));
+ }
+ if(matches.length!==1)return false;
+ matches[0].click();
+ return true;
+}
 const exactText=s=>typeof s==='string'?s.replace(/\r\n?/g,'\n').trim():null;
-export function publicationMatches(cards,expected,now=Date.now(),candidateOnly=false){
+function publicationMismatches(c,expected,now,candidateOnly){
  const account=expected.account.toLowerCase(),start=Date.parse(expected.submissionIntentAt);
  if(!Number.isFinite(start))throw Error('缺少本次提交时间，不能核验公开帖子');
- return cards.filter(c=>{
-  const time=Date.parse(c.createdAt),u=xStatusUrl(c.url,expected.account);
-  return u&&u.id===c.id&&!expected.beforeIds?.includes(c.id)&&c.author?.toLowerCase()===account&&c.permalinkAuthor?.toLowerCase()===account&&
-   !c.repost&&!c.reply&&(exactText(c.text)===exactText(expected.text)||candidateOnly&&exactText(c.text)?.length>=64&&exactText(c.text).slice(0,64)===exactText(expected.text).slice(0,64))&&c.imageCount===expected.imageCount&&Number.isFinite(time)&&time>=start-10000&&time<=now+30000;
- });
+ const time=Date.parse(c.createdAt),u=xStatusUrl(c.url,expected.account),body=exactText(c.text),wanted=exactText(expected.text);
+ return [
+  [!u||u.id!==c.id,'permalink'],
+  [expected.beforeIds?.includes(c.id),'already_visible_before_submit'],
+  [c.author?.toLowerCase()!==account||c.permalinkAuthor?.toLowerCase()!==account,'author'],
+  [c.repost||c.reply,'reply_or_repost'],
+  [c.imageCount!==expected.imageCount,'image_count'],
+  [!Number.isFinite(time)||time<start-10000||time>now+30000,'timestamp'],
+  [c.truncated&&!candidateOnly,'collapsed_text'],
+  [body!==wanted&&!(candidateOnly&&body?.length>=64&&body.slice(0,64)===wanted?.slice(0,64)),'full_text']
+ ].filter(([failed])=>failed).map(([,reason])=>reason);
 }
-export async function confirmXPublication({expected,sourceSignal,openReader,onEvidence=()=>{},wait=ms=>new Promise(r=>setTimeout(r,ms)),now=()=>Date.now(),rounds=40}){
- let reader,readerUrl='',lastError;const candidates=new Map();let feedback=null;
+export function publicationMatches(cards,expected,now=Date.now(),candidateOnly=false){
+ return cards.filter(c=>publicationMismatches(c,expected,now,candidateOnly).length===0);
+}
+async function shortLinkDestination(href){
+ const response=await fetch(href,{method:'HEAD',redirect:'manual',signal:AbortSignal.timeout(3500)});
+ return response.status>=300&&response.status<400?response.headers.get('location'):null;
+}
+async function expandPublishedLinks(card,expected,lookup){
+ const urls=new Set(expected.text.match(/https?:\/\/[^\s<>"\u3000]+/g)||[]);
+ if(!urls.size)return card;
+ let text=card.text;
+ for(const {href,label} of (card.links||[]).slice(0,12)){
+  // Verify the link destination before restoring the original URL in the text.
+  if(!label||urls.has(label)||!text.includes(label)||text.indexOf(label)!==text.lastIndexOf(label))continue;
+  const full=urls.has(href)?href:/^https:\/\/t\.co\/[A-Za-z0-9]+$/.test(href)?await lookup(href):null;
+  if(urls.has(full)){
+   const offset=text.indexOf(label);
+   text=text.slice(0,offset)+full+text.slice(offset+label.length);
+  }
+ }
+ return {...card,text};
+}
+export async function confirmXPublication({expected,sourceSignal,openReader,onEvidence=()=>{},wait=ms=>new Promise(r=>setTimeout(r,ms)),now=()=>Date.now(),rounds=40,resolveShortLink=shortLinkDestination}){
+ let reader,readerUrl='',lastCheck;const candidates=new Map(),expanded=new Set(),destinations=new Map();let feedback=null;
+ const lookup=href=>{
+  if(!destinations.has(href))destinations.set(href,Promise.resolve().then(()=>resolveShortLink(href)).catch(()=>null));
+  return destinations.get(href);
+ };
  const persist=extra=>onEvidence({submissionIntentAt:expected.submissionIntentAt,mayHaveSent:true,submitted:feedback?true:null,platformFeedback:feedback,candidateUrls:[...candidates.values()],...extra});
  try{
   for(let i=0;i<rounds;i++){
@@ -55,11 +107,21 @@ export async function confirmXPublication({expected,sourceSignal,openReader,onEv
    const identity=await reader.identity(),actual=identity.handle?.replace(/^@/,'').toLowerCase();
    if(identity.login||actual&&actual!==expected.account.toLowerCase())throw Error('提交后核验的当前X账户不符或已退出');
    if(actual===expected.account.toLowerCase()){
-    const visibleCards=await reader.cards(),cards=publicationMatches(visibleCards,expected,now());
+    const visibleCards=await reader.cards(),current=xStatusUrl(identity.url,expected.account);
+    const inspected=[];
+    for(const card of visibleCards){
+     if(card.id!==current?.id){inspected.push(card);continue;}
+     const mismatch=publicationMismatches(card,expected,now(),false);
+     if(card.truncated&&!expanded.has(card.id)&&await reader.expand?.(card.url))expanded.add(card.id);
+     inspected.push(mismatch.length===1&&mismatch[0]==='full_text'?await expandPublishedLinks(card,expected,lookup):card);
+    }
+    const subject=inspected.filter(c=>c.id===current?.id);
+    lastCheck={view:current?'post':'profile',...(current?{postId:current.id}:{}),issues:subject.length===1?publicationMismatches(subject[0],expected,now(),false):[subject.length?'ambiguous_post':current?'post_not_visible':'permalink_not_reached']};
+    const cards=publicationMatches(inspected,expected,now());
     const unique=[...new Map(cards.map(c=>[c.id,c])).values()];
     if(unique.length>1)throw Error('找到多条相同内容的近期帖子，无法唯一确认本次公开链接');
     if(unique.length===1){
-     const card=unique[0],current=xStatusUrl(identity.url,expected.account);
+     const card=unique[0];
      candidates.set(card.id,card.url);persist();
      if(current?.id===card.id&&current.url.toLowerCase()===card.url.toLowerCase()){
       const proof={submitted:true,publicVerified:true,url:card.url,account:expected.account,imageCount:card.imageCount,verifiedAt:new Date(now()).toISOString()};
@@ -68,16 +130,16 @@ export async function confirmXPublication({expected,sourceSignal,openReader,onEv
     }
     // A truncated profile preview may suggest a candidate, never prove success.
     // The next iteration opens its observed permalink and requires full equality.
-    if(!xStatusUrl(identity.url,expected.account)&&!unique.length){
+    if(!current&&!unique.length){
       const previews=publicationMatches(visibleCards,expected,now(),true);
       const recent=[...new Map(previews.map(c=>[c.id,c])).values()];
       if(recent.length>1)throw Error('多个近期长帖预览无法唯一定位，未确认公开结果');
       if(recent.length===1){candidates.set(recent[0].id,recent[0].url);persist();}
     }
-   }
+   }else lastCheck={issues:['current_account_not_visible']};
    await wait(500);
   }
-  lastError=Error(feedback?'已收到X发送成功提示，但未核实唯一公开链接及完整文图；请勿重发':'未核实X公开帖子及完整文图；发送结果未知，请勿重发');throw lastError;
- }catch(e){persist({publicVerified:false});throw e;}
+  throw Error(feedback?'已收到X发送成功提示，但未核实唯一公开链接及完整文图；请勿重发':'未核实X公开帖子及完整文图；发送结果未知，请勿重发');
+ }catch(e){persist({publicVerified:false,verificationCheck:lastCheck});throw e;}
  finally{try{await reader?.close();}catch{onEvidence({readerCleanupFailed:true});}}
 }

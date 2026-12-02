@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';import fs from 'node:fs';import os from 'node:os';import path from 'node:path';
 import {confirmXPublication,publicationMatches,xStatusUrl} from '../src/x-publication-proof.mjs';
 import {fillXEditor} from '../src/x-draft-editor.mjs';
+import {watchXBeforeUnload} from '../src/x-owned-target.mjs';
 import {DatabaseSync} from 'node:sqlite';import {createPrepService} from '../src/publish-prep.mjs';
 import {writePreparationLink} from '../src/l1-inspect.mjs';
 const stamp=new Date().toISOString(),expected={account:'Example',text:'完整正文\n第二段',imageCount:0,submissionIntentAt:stamp,beforeIds:['old']};
@@ -28,8 +29,27 @@ for(const mode of ['deleted','wrong','ambiguous']){
 }
 const longExpected={...expected,text:'这是用于核验长帖预览的完整内容。'.repeat(40)},longCard={...card,text:'这是用于核验长帖预览的完整内容。'.repeat(40)};let longUrl='';
 const longProof=await confirmXPublication({expected:longExpected,sourceSignal:async()=>({url:'https://x.com/home',success:true,message:'Your post was sent',links:[]}),openReader:async()=>({goto:async url=>{longUrl=url;},identity:async()=>({handle:'Example',url:longUrl}),cards:async()=>[{...longCard,text:longUrl.includes('/status/')?longExpected.text:longExpected.text.slice(0,90)+'…'}],close:async()=>{}}),wait:async()=>{},rounds:3});assert.equal(longProof.url,card.url);
+const fullUrl='https://example.org/research/very-long-paper-title',shortUrl='https://t.co/abcDEF',visible='example.org/research/very-lo…';
+for(const correct of [true,false]){
+ let expanded=false,shownUrl='',resolves=0,closed=false;
+ const states=[], wanted={...longExpected,text:longExpected.text+'\n'+fullUrl};
+ const action=confirmXPublication({expected:wanted,sourceSignal:async()=>({url:'https://x.com/home',success:true,links:[card.url]}),
+  openReader:async()=>({goto:async url=>{shownUrl=url;},identity:async()=>({handle:'Example',url:shownUrl}),
+   cards:async()=>[{...longCard,truncated:!expanded,text:expanded?longExpected.text+'\n'+visible:longExpected.text.slice(0,80)+'…',links:[{href:shortUrl,label:visible}]}],
+   expand:async url=>{assert.equal(url,card.url);assert.equal(expanded,false);expanded=true;return true;},close:async()=>{closed=true;}}),
+  wait:async()=>{},rounds:4,resolveShortLink:async href=>{assert.equal(href,shortUrl);resolves++;return correct?fullUrl:'https://example.org/different';},onEvidence:s=>states.push(s)});
+ if(correct)assert.equal((await action).url,card.url);
+ else {await assert.rejects(action,/未核实/);assert.deepEqual(states.at(-1).verificationCheck.issues,['full_text']);}
+ assert.equal(resolves,1);assert.ok(expanded&&closed);
+}
+const dialogs=watchXBeforeUnload(),handled=[];
+dialogs.observe({method:'Page.javascriptDialogOpening',sessionId:'ours',params:{type:'beforeunload'}});
+dialogs.observe({method:'Page.javascriptDialogOpening',sessionId:'other',params:{type:'confirm'}});
+const sendDialog=async(...args)=>handled.push(args);
+assert.equal(await dialogs.accept(sendDialog,'other'),false);assert.equal(await dialogs.accept(sendDialog,'unrelated'),false);
+assert.equal(await dialogs.accept(sendDialog,'ours'),true);assert.deepEqual(handled,[['Page.handleJavaScriptDialog',{accept:true},'ours']]);
 // Exercise the actual editor boundary: one submit click, separate reader/session,
-// no navigation of the editor, owned windows close only with verified results.
+// no navigation of the editor, owned windows close on either outcome.
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6WQAAAABJRU5ErkJggg==','base64');
 const root=fs.mkdtempSync(path.join(os.tmpdir(),'maitian-publish-proof-'));
 function fakeBrowser(deleted,{draft=false,failCleanup=false}={}){
@@ -79,10 +99,10 @@ function fakeBrowser(deleted,{draft=false,failCleanup=false}={}){
 for(const deleted of [false,true]){
  const folder=path.join(root,deleted?'deleted':'success');fs.mkdirSync(folder);const browser=fakeBrowser(deleted),input={account:'Example',profile:'D:/fixture/agent-publish/x/chrome-profile',job:{submit:false,content:expected.text,images:[]},folder};
  const action=fillXEditor(input,async()=>browser,{publish:true,waitHuman:async()=>{},publicationWait:async()=>{},publicationRounds:3});
- if(deleted)await assert.rejects(action,e=>e.publicationEvidence?.submitted===true&&e.publicationEvidence?.publicVerified===false);
- else {const receipt=await action;assert.equal(receipt.url,card.url);assert.equal(receipt.publicVerified,true);}
+ if(deleted)await assert.rejects(action,e=>e.publicationEvidence?.submitted===true&&e.publicationEvidence?.publicVerified===false&&e.xCleanup?.editorClosed===true&&e.xCleanup?.readerClosed===true);
+ else {const receipt=await action;assert.equal(receipt.url,card.url);assert.equal(receipt.publicVerified,true);assert.equal(receipt.editorClosed,true);assert.equal(receipt.readerClosed,true);}
  assert.equal(browser.clicks,1);
- assert.deepEqual(browser.events.filter(([m])=>m==='Target.closeTarget').map(([,p])=>p.targetId),deleted?['reader']:['reader','editor']);
+ assert.deepEqual(browser.events.filter(([m])=>m==='Target.closeTarget').map(([,p])=>p.targetId),['reader','editor']);
  assert.ok(!browser.events.some(([m])=>m==='Browser.close'));
  const evidence=JSON.parse(fs.readFileSync(path.join(folder,'x-editor.json')));assert.equal(evidence.submitted,true);assert.equal(evidence.mayHaveSent,true);assert.ok(!evidence.publishToast);assert.equal(evidence.publicVerified,!deleted);
 }
@@ -93,10 +113,16 @@ for(const failCleanup of [false,true]){
  const result=await fillXEditor(input,async()=>browser,{saveDraft:true,waitHuman:async()=>{}});
  assert.equal(browser.clicks,1);
  assert.equal(result.draftSaved,true,'cleanup error must not rewrite a verified save');
+ assert.equal(result.editorClosed,!failCleanup);
  assert.deepEqual(browser.events.filter(([m])=>m==='Target.closeTarget').map(([,p])=>p.targetId),['reader','editor']);
  const evidence=JSON.parse(fs.readFileSync(path.join(folder,'x-editor.json')));
  assert.equal(evidence.editorClosed,!failCleanup);
 }
+const earlyFolder=path.join(root,'early-failure');fs.mkdirSync(earlyFolder);
+const early=fakeBrowser(false),earlySend=early.send;
+early.send=(method,...args)=>method==='Target.attachToTarget'?Promise.reject(Error('editor attach failed')):earlySend(method,...args);
+await assert.rejects(fillXEditor({account:'Example',profile:'D:/fixture/agent-publish/x/chrome-profile',job:{submit:false,content:expected.text,images:[]},folder:earlyFolder},async()=>early,{publish:true}),e=>e.xCleanup?.editorClosed===true);
+assert.deepEqual(early.events.filter(([m])=>m==='Target.closeTarget').map(([,p])=>p.targetId),['editor']);
 const db=new DatabaseSync(':memory:');db.exec('CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT)');
 const service=createPrepService({db,home:root,root,config:{xHandle:'Example',publishPrep:{x:{browserExecution:true,browserProfile:'D:/fixture/agent-publish/x/chrome-profile'}}},canUseXAccount:()=>true,runX:async()=>{throw Object.assign(Error('公开结果未核实'),{publicationEvidence:{submitted:true,mayHaveSent:true,submissionIntentAt:stamp,platformFeedback:{message:'Your post was sent',observedAt:stamp},candidateUrls:[],publicVerified:false}});}});
 const pending=service.create({platform:'x',content:'offline evidence propagation'});service.start(pending.id,'publish',undefined,undefined,'default');await new Promise(r=>setImmediate(r));const receipt=service.get(pending.id);assert.equal(receipt.state,'unknown');assert.equal(receipt.evidence.submitted,true);assert.equal(receipt.evidence.publicVerified,false);assert.match(receipt.note,/已收到平台发送提示/);assert.throws(()=>service.start(pending.id,'publish',undefined,undefined,'default'),/核对|重跑/);

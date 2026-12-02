@@ -55,11 +55,11 @@ export async function withLaunchedXBrowser(route,fn,{driver,connect,wait=delay,o
 }
 
 export async function withOwnedXPage(browser,fn,{startup,wait=delay,newWindow=false,onCleanup=()=>{}}={}){
- let target=startup;
+ let target=startup,sessionId;
  try{
   target||=(await browser.send('Target.createTarget',{url:'about:blank',...(newWindow?{newWindow:true}:{})})).targetId;
   if(!target)throw Error('未取得本轮X独立标签');
-  const {sessionId}=await browser.send('Target.attachToTarget',{targetId:target,flatten:true});
+  ({sessionId}=await browser.send('Target.attachToTarget',{targetId:target,flatten:true}));
   if(!sessionId)throw Error('未取得本轮X独立会话');
   const send=(m,p={})=>browser.send(m,p,sessionId);
   await send('Page.enable');await send('Runtime.enable');
@@ -72,7 +72,7 @@ export async function withOwnedXPage(browser,fn,{startup,wait=delay,newWindow=fa
   return await fn(page);
  }finally{
   if(target&&target!==startup){
-   try{await closeOwnedXTarget(browser,target,{wait});onCleanup({kind:'page',targetId:target,closed:true});}
+   try{await closeOwnedXTarget(browser,target,{wait,sessionId});onCleanup({kind:'page',targetId:target,closed:true});}
    catch(error){onCleanup({kind:'page',targetId:target,closed:false,error:error.message});console.warn('X 本次操作页清理未确认：'+error.message);}
   }
  }
@@ -93,7 +93,7 @@ export async function withSharedXBrowser(routeInput,fn,{driver,connect,wait=dela
    const v=await page.evaluate(visibleXIdentity),actual=v.handle?.replace(/^@/,'');
    if(v.login){reportL1Progress('login_expired');throw Error('该账户登录已失效，请在原专用Chrome手动登录后重新检查');}
    if(actual&&actual.toLowerCase()!==route.handle.toLowerCase()){reportL1Progress('login_expired');throw Error('共享Chrome当前账号不符，未接入/执行');}
-   if(actual&&v.url==='https://x.com/home')return fn(page,{pid:browser.pid,send:(...a)=>browser.send(...a),close(){}});
+   if(actual&&v.url==='https://x.com/home')return fn(page,{pid:browser.pid,send:(...a)=>browser.send(...a),close(){},acceptBeforeUnload:browser.acceptBeforeUnload});
    await wait(300);
   }
   throw Error('未确认共享Chrome的/home当前账号');

@@ -10,6 +10,7 @@ import { l1Account } from './l1-account.mjs';
 import { reportL1Progress } from './l1-progress.mjs';
 import {PLATFORM_IDS,platformById} from './platform-registry.mjs';
 import {xPageExpression} from './x-rendered-text.mjs';
+import {watchXBeforeUnload} from './x-owned-target.mjs';
 export const pause = (min = 1800, max = 3200) => new Promise(resolve => setTimeout(resolve, min + Math.random() * (max - min)));
 export function browserProxyArgs(config, platform, env=process.env) {
   const value=config.l1?.[platform]?.proxy ?? (platform==='x' ? env.HTTPS_PROXY || env.HTTP_PROXY : null);
@@ -62,6 +63,7 @@ export async function withL1Browser(config, fn, platform = 'xhs', {sharedWindow=
   child.once('error', error => { launchError = error; });
   child.once('exit', () => { exited = true; rejectPending(); });
   const pending = new Map();
+  const dialogs=watchXBeforeUnload();
   function closedError() { return new Error('专用窗口已关闭，未完成账号确认；请重新点击登录，并等待工作台显示已登录'); }
   function rejectPending() {
     for (const [id,item] of pending) { clearTimeout(item.timer); item.reject(closedError()); pending.delete(id); }
@@ -127,6 +129,7 @@ export async function withL1Browser(config, fn, platform = 'xhs', {sharedWindow=
     });
     ws.onmessage = event => {
       const message = JSON.parse(event.data);
+      dialogs.observe(message);
       if ((message.method === 'Target.detachedFromTarget' && message.params?.sessionId === session) ||
           (message.method === 'Target.targetDestroyed' && message.params?.targetId === ownedTarget) ||
           (message.method === 'Inspector.detached' && message.sessionId === session)) {
@@ -196,7 +199,7 @@ export async function withL1Browser(config, fn, platform = 'xhs', {sharedWindow=
     reveal = () => page.bringToFront();
     reportL1Progress('browser_ready');
     // Publication adapter receives only this freshly started, ownership-verified browser.
-    return await fn(page, {pid:child.pid,send,close(){}});
+    return await fn(page, {pid:child.pid,send,close(){},acceptBeforeUnload:sessionId=>dialogs.accept(send,sessionId)});
   } catch (error) {
     if (cancelled) throw new Error('已取消登录，本次未采集数据');
     throw error;

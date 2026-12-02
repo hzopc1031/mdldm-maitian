@@ -305,6 +305,11 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
           r.evidence = receipt;
           r.note = '完整正文和图片已在 X 新编辑页读回，留给本人核对。';
         }
+        if(receipt.publicVerified===true)Object.assign(r.evidence,{publicVerified:true,verifiedAt:receipt.verifiedAt});
+        const cleanup=Object.fromEntries(['editorClosed','editorCleanupError','readerClosed','readerCleanupError']
+          .filter(key=>key in receipt).map(key=>[key,receipt[key]]));
+        if(Object.keys(cleanup).length)Object.assign(r.evidence,JSON.parse(redactL1(JSON.stringify(cleanup),secrets)));
+        if(cleanup.editorClosed===false||cleanup.readerClosed===false)r.note+=' 本次 X 窗口关闭未确认。';
         if (r.episodeId) db.prepare('UPDATE tasks SET state=?,detail=?,url=COALESCE(?,url),updated_at=? WHERE episode_id=? AND platform=?')
           .run(r.state, r.note, r.url??null, new Date().toISOString(), r.episodeId, r.platform);
       } catch (error) {
@@ -320,6 +325,10 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
           r.evidence=JSON.parse(redactL1(JSON.stringify(error.publicationEvidence),secrets));
           r.note=r.evidence.submitted===true?'已收到平台发送提示；公开文图和链接尚未核实，请勿重发':'已尝试提交，公开结果尚未核实，请勿重发';
         }else r.state='unknown';
+        if(error.xCleanup){
+          r.evidence={...r.evidence,...JSON.parse(redactL1(JSON.stringify(error.xCleanup),secrets))};
+          if(error.xCleanup.editorClosed===false||error.xCleanup.readerClosed===false)r.note=(r.note?r.note+' ':'')+'本次 X 窗口关闭未确认。';
+        }
       } finally {
         r.finishedAt = new Date().toISOString();
         Object.assign(operation,{finishedAt:r.finishedAt,state:r.state});
