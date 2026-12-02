@@ -128,7 +128,7 @@ async function connectDedicatedBrowser(expectedProfile) {
 }
 
 // 序列化到新建编辑页，用可见控件定位正文和附件。
-function editorView(editorSelector, fileSelector, action, expectedText, expectedImages, expectedQuote) {
+export function editorView(editorSelector, fileSelector, action, expectedText, expectedImages, expectedQuote) {
   if (location.href !== 'https://x.com/compose/post') return null;
   const visible = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible';
   const editors = [...document.querySelectorAll(editorSelector)].filter(el => el.isContentEditable && visible(el));
@@ -152,8 +152,18 @@ function editorView(editorSelector, fileSelector, action, expectedText, expected
     if (quoteCard.parentElement !== container) return null;
     const normalize = text => text.replace(/\s+/g,' ').trim();
     const quoteText = [...quoteCard.querySelectorAll('[data-testid="tweetText"]')].find(visible);
-    const shown = normalize(quoteText?.innerText ?? '').replace(/\s+(?:Show more|显示更多|顯示更多)$/i,'').replace(/…$/,'').trimEnd();
-    if (expectedQuote.text && (!shown || !normalize(expectedQuote.text).startsWith(shown))) return null;
+    const preview = normalize(quoteText?.innerText ?? '').replace(/\s+(?:Show more|显示更多|顯示更多)$/i, '');
+    const shown = preview.replace(/…$/, '').trimEnd();
+    const source = normalize(expectedQuote.text);
+    if (expectedQuote.text && (!shown || !source.startsWith(shown))) {
+      // X can append the nested quote's status as plain text in this preview.
+      // Only ignore that suffix when the entire source body is present.
+      const suffix = preview.startsWith(source + ' ') ? preview.slice(source.length + 1) : '';
+      const link = /^(?:https:\/\/)?(?:x\.com|twitter\.com)\/([a-z0-9_]{1,15})\/([a-z0-9/]+)(…)?$/i.exec(suffix);
+      if (!link || link[1].toLowerCase() !== expectedQuote.nestedHandle) return null;
+      const statusPath = link[2].toLowerCase();
+      if (!/^status\/[1-9]\d{0,24}$/.test(statusPath) && !(link[3] && 'status/'.startsWith(statusPath))) return null;
+    }
   }
   const ownMedia = el => visible(el) && !quoteCard?.contains(el);
   const removers = [...composer.querySelectorAll('[data-testid="removeMedia"], [data-testid="attachments"] button[aria-label="Remove media"]')].filter(ownMedia);

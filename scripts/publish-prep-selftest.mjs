@@ -11,7 +11,7 @@ import { normalizePrep, prepCommand, acceptPrepResult, createPrepService, prepCa
 import { selectPublishedLink, inspectPlatform, publishedTarget, writePublishedLink,preparationTarget,writePreparationLink } from '../src/l1-inspect.mjs';
 import {browserProxyArgs} from '../src/l1-browser.mjs';
 import {planL1Action} from '../src/l1-web.mjs';
-import {confirmXPublish, fillXEditor} from '../src/x-draft-editor.mjs';
+import {confirmXPublish, editorView, fillXEditor} from '../src/x-draft-editor.mjs';
 import {chooseXQuote} from '../src/x-quote.mjs';
 
 globalThis.fetch = () => { throw new Error('offline: no network'); };
@@ -228,6 +228,42 @@ try {
   assert.equal(choose(sourceUrl,[menuItem('Quote'),menuItem('引用')]),false);
   assert.equal(choose(sourceUrl,[menuItem('Repost'),menuItem('Quote')]),true);
   assert.deepEqual(quoteClicks,['Quote']);
+  const sourceText = '引用帖的完整正文';
+  const sourceTime = '2026-12-02T04:44:12.000Z';
+  const sourceQuote = {handle:'source',date:sourceTime,text:sourceText,nestedHandle:'nested'};
+  const quoteView = (preview, evidence = sourceQuote) => {
+    const visible = {getClientRects:()=>[{}]};
+    const card = {...visible, querySelectorAll:()=>[{...visible, innerText:preview}]};
+    const attachments = {};
+    card.parentElement = attachments;
+    const header = {...visible, parentElement:card, innerText:'Source\n@source',
+      closest:()=>attachments, querySelectorAll:()=>[{...visible, getAttribute:()=>sourceTime}]};
+    const composer = {...visible, querySelectorAll(selector) {
+      if (selector.startsWith('input')) return [{files:[]}];
+      if (selector.endsWith('[data-testid="User-Name"]')) return [header];
+      return [];
+    }, getBoundingClientRect:()=>({x:0,y:0,right:400,bottom:300})};
+    const editor = {...visible, isContentEditable:true, closest:()=>composer, innerText:''};
+    return runInNewContext('('+editorView.toString()+')(selector,fileSelector,null,"",0,evidence)', {
+      document:{querySelectorAll:()=>[editor]},location:{href:'https://x.com/compose/post'},
+      getComputedStyle:()=>({visibility:'visible'}),scrollX:0,scrollY:0,innerWidth:400,innerHeight:300,
+      selector:'[data-testid="tweetTextarea_0"]',fileSelector:'input[type="file"]',evidence,
+    });
+  };
+  assert.equal(quoteView(sourceText + ' x.com/nested/sta…').empty,true);
+  assert.equal(quoteView(sourceText + ' https://x.com/nested/status/1234').empty,true);
+  assert.equal(quoteView('引用帖的…').empty,true);
+  assert.equal(quoteView(sourceText + ' x.com/nested/sta…',{...sourceQuote,nestedHandle:null}),null);
+  assert.equal(quoteView(sourceText + ' x.com/nested/sta…',{...sourceQuote,handle:'wrong'}),null);
+  assert.equal(quoteView(sourceText + ' x.com/nested/sta…',{...sourceQuote,date:'2026-12-02T04:44:13.000Z'}),null);
+  for (const bad of [
+    sourceText + ' x.com/other/sta…',
+    sourceText + ' example.com/nested/sta…',
+    sourceText + ' x.com/nested/other…',
+    sourceText + ' x.com/nested/sta',
+    sourceText + ' x.com/nested/sta… 额外文字',
+    '正文变了 x.com/nested/sta…',
+  ]) assert.equal(quoteView(bad),null);
   assert.throws(()=>normalizePrep({platform:'wechat',cover:image,images:[image],title:'x',content:'x',caption:'x'.repeat(121)}));
   const url = 'https://www.xiaohongshu.com/explore/abc';
   assert.equal(selectPublishedLink('xhs',[{id:'abc',state:'published',url}],{postId:'abc'}),url);
