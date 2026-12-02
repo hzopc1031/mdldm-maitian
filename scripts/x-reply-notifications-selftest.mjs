@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { commentUrl } from '../src/comment-service.mjs';
-import { inReplyWindow, notificationReply, notificationSource, readAllNotifications, readNotificationReply } from '../src/x-reply-notifications.mjs';
+import { inReplyWindow, maxRepliesPerThread, notificationReply, notificationSource, readAllNotifications, readNotificationReply } from '../src/x-reply-notifications.mjs';
 
 const owner = 'pursuit66666';
 const card = (author, id, cell, changes = {}) => ({
@@ -12,8 +12,9 @@ const root = card(owner, 10, 0), first = card('one', 11, 1), prior = card(owner,
 const view = (cards, target = cards.at(-1), gaps = []) => ({url:target.url, cards, gaps});
 const resolve = (cards, target = cards.at(-1), gaps = []) => notificationReply(view(cards, target, gaps), commentUrl(target.url), owner);
 assert.deepEqual(resolve([root, first]).candidate, {source:notificationSource, id:first.id, targetUrl:first.url, rootUrl:root.url,
-  author:first.authorHandle, original:first.content, postedAt:first.createdAt});
+  author:first.authorHandle, original:first.content, postedAt:first.createdAt, ownReplyCount:0});
 assert.deepEqual(resolve([root, first, prior, next]).candidate.followUp, {parentUrl:prior.url,parentContent:prior.content});
+assert.equal(resolve([root, first, prior, next]).candidate.ownReplyCount,1);
 assert.equal(resolve([card('other', 50, 0), prior, next]).status, 'unrelated');
 assert.equal(resolve([root, first, next]).status, 'unrelated');
 assert.equal(resolve([card('other', 90, 0)]).status, 'unrelated');
@@ -23,6 +24,20 @@ assert.equal(resolve([root, first, {...prior,isTruncated:true}, next]).status, '
 assert.equal(resolve([root, first, prior]).status, 'incomplete');
 assert.equal(resolve([root, {...first,ad:true}]).status, 'incomplete');
 assert.equal(resolve([root, {...first,isTruncated:true}]).status, 'incomplete');
+
+// Count only the account's replies leading to this focused comment, including manually posted replies.
+const longThread = [root,...Array.from({length:11},(_,i) => card(i % 2 ? owner : 'reader',101+i,i+1))];
+const wouldSkip = (cards, focus) => resolve(cards,focus).candidate.ownReplyCount >= maxRepliesPerThread;
+assert.equal(maxRepliesPerThread,4);
+assert.equal(resolve(longThread,longThread[7]).candidate.ownReplyCount,3);
+assert.equal(wouldSkip(longThread,longThread[7]),false);
+assert.equal(resolve(longThread,longThread[9]).candidate.ownReplyCount,4);
+assert.equal(wouldSkip(longThread,longThread[9]),true);
+assert.equal(wouldSkip(longThread,longThread[11]),true);
+assert.equal(resolve(longThread,longThread[1]).candidate.ownReplyCount,0);
+assert.equal(resolve(longThread,longThread[9],[3.5]).status,'incomplete');
+assert.equal(resolve(longThread.slice(2),longThread[9]).status,'incomplete');
+assert.equal(resolve(longThread.map(c=>({...c,cell:c.cell+1})),longThread[9],[0]).status,'incomplete');
 
 const offFeed = card('other', 51, 0);
 const ad = card('promoted', 52, 1, {ad:true}), repost = card('reposter', 53, 2, {isRetweet:true});
@@ -113,4 +128,4 @@ const detailPage = {
 };
 assert.equal((await readNotificationReply(detailPage,owner,first.url)).candidate.rootUrl,root.url);
 assert.equal(detailReads,2);
-console.log('X NOTIFICATION REPLIES PASS: selected feed, checkpoint overlap, duplicates, identity, direct replies, follow-ups, other authors, gaps and late-loading detail.');
+console.log('X NOTIFICATION REPLIES PASS: selected feed, checkpoint overlap, identity, direct replies, follow-ups, reply depth, gaps and late-loading detail.');

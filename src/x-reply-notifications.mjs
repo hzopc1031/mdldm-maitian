@@ -8,6 +8,7 @@ import { verifiedFollowUp } from './x-reply-followups.mjs';
 
 const feedUrl = 'https://x.com/notifications';
 export const notificationSource = 'x_notifications_all';
+export const maxRepliesPerThread = 4;
 const hour = 60 * 60_000;
 const replyWindowHours = 72;
 
@@ -124,7 +125,9 @@ export function notificationReply(view, target, owner) {
   if (first.id === focus.id) return { status:focus.isReply ? 'incomplete' : 'unrelated' };
   const root = commentUrl(first.url);
   const parentUrl = confirmedParent(view, root, focus);
-  if (!parentUrl || first.isReply || first.ad || first.isRetweet) return { status:'incomplete' };
+  if (!parentUrl || first.isReply || first.ad || first.isRetweet || view.gaps.some(cell => cell < first.cell)) {
+    return { status:'incomplete' };
+  }
   const parent = commentUrl(parentUrl);
   if (root.handle !== owner || parent.handle !== owner) return { status:'unrelated' };
   if (!Number.isFinite(Date.parse(first.createdAt)) || Date.parse(focus.createdAt) < Date.parse(first.createdAt)) {
@@ -133,8 +136,12 @@ export function notificationReply(view, target, owner) {
   if (!focus.content?.trim()) return { status:'unrelated' };
   const followUp = parent.id === root.id ? null : verifiedFollowUp(view, root, target, parent);
   if (parent.id !== root.id && !followUp) return { status:'incomplete' };
+  // The verified prefix on the focused page contains this target's ancestors.
+  // Omit the original post and everything below the target, including siblings and children.
+  const ownReplyCount = thread.filter(card => card.cell > first.cell && card.cell < focus.cell &&
+    card.authorHandle === owner && !card.ad && !card.isRetweet).length;
   return { status:'reply', rootCard:first, candidate:{ id:target.id, author:target.handle, targetUrl:target.url,
-    rootUrl:root.url, original:focus.content, postedAt:focus.createdAt, source:notificationSource,
+    rootUrl:root.url, original:focus.content, postedAt:focus.createdAt, source:notificationSource, ownReplyCount,
     ...(followUp ? {followUp} : {}) } };
 }
 
