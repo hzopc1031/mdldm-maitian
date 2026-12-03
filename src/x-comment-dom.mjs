@@ -75,6 +75,7 @@ export function commentComposer(targetId,targetHandle,account,content,action,exp
   const background=backgrounds.length===1?targetText(backgrounds[0]):null;
   if(background?.innerText.replace(/\r\n?/g,'\n')!==expectedTarget.content)return null;
   const rootDialog=replyToRoot&&location.origin==='https://x.com'&&location.pathname==='/compose/post';
+  const statusTeaser=/^x\.com\/([a-z0-9_]{1,15})\/(?:s|st|sta|stat|statu|status(?:\/\d*)?)…$/i;
   let preview=targetText(article),quotedAuthor;
   if(!preview&&rootDialog){
    // In this composer X changes the nested quote from a link to a button.
@@ -91,12 +92,28 @@ export function commentComposer(targetId,targetHandle,account,content,action,exp
     const time=times[0]?.getAttribute('datetime');
     if(body.length!==1||!body[0].innerText.trim()||times.length!==1||!Number.isFinite(Date.parse(time))||
        avatars.length!==1||!/^[a-z0-9_]{1,15}$/.test(author??''))return null;
-    return {card,author,time,body:body[0].innerText.replace(/\r\n?/g,'\n')};
+    return {card,author,time,text:body[0],body:body[0].innerText.replace(/\r\n?/g,'\n')};
+   };
+   const sameQuoteBody=(modal,page)=>{
+    if(modal.body===page.body)return true;
+    // The dialog can add an X media label before the quote's final status teaser.
+    // Match the remaining text to the original card, including any teaser.
+    const media=[...modal.text.children].filter(el=>visible(el)&&el.matches('span[dir="ltr"]')&&
+      el.querySelector('span[aria-hidden="true"]')?.textContent==='https://'&&
+      /^https:\/\/\s*pic\.x\.com\/[A-Za-z0-9]+$/.test(el.innerText));
+    if(media.length!==1)return false;
+    const label=media[0].innerText.replace(/\r\n?/g,'\n');
+    const at=modal.body.indexOf(label);
+    if(at<0||at!==modal.body.lastIndexOf(label))return false;
+    const prefix=modal.body.slice(0,at).trimEnd();
+    const suffix=modal.body.slice(at+label.length).trim();
+    if(!prefix||(suffix&&!statusTeaser.test(suffix)))return false;
+    return page.body.startsWith(prefix)&&page.body.slice(prefix.length).trim()===suffix;
    };
    const modalQuote=readQuote(article,'button[role="button"]');
    const pageQuote=readQuote(backgrounds[0],'[data-testid="quoteTweet"],div[role="link"]');
    if(!modalQuote||!pageQuote||modalQuote.author!==pageQuote.author||modalQuote.time!==pageQuote.time||
-      modalQuote.body!==pageQuote.body)return null;
+      !sameQuoteBody(modalQuote,pageQuote))return null;
    quotedAuthor=modalQuote.author;
    preview=targetText(article,modalQuote.card);
   }
@@ -109,7 +126,8 @@ export function commentComposer(targetId,targetHandle,account,content,action,exp
     return null;
    }
    if(excerpt!==expectedTarget.content){
-    const teaser=/^ x\.com\/([a-z0-9_]{1,15})\/(?:s|st|sta|stat|statu|status(?:\/\d*)?)…$/i.exec(excerpt.slice(expectedTarget.content.length));
+    const suffix=excerpt.slice(expectedTarget.content.length);
+    const teaser=suffix.startsWith(' ')?statusTeaser.exec(suffix.slice(1)):null;
     if(!excerpt.startsWith(expectedTarget.content)||teaser?.[1].toLowerCase()!==quotedAuthor)return null;
    }
   }else if(excerpt!==expectedTarget.content){
