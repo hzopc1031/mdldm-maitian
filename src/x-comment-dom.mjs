@@ -47,6 +47,7 @@ export function commentComposer(targetId,targetHandle,account,content,action,exp
  const dialog=editors.length===1?editors[0].closest('[role="dialog"]'):null;
  if(!dialog)return null;
  if(editors.length!==1||[...dialog.querySelectorAll('[data-testid="attachments"], [role="alert"], [aria-busy="true"]')].some(visible))return null;
+ const editor=editors[0];
  const targetLinks=[...dialog.querySelectorAll('article time')].filter(t=>visible(t)&&!t.closest('[data-testid="quoteTweet"],div[role="link"]')).map(t=>t.closest('a[href]')?.href?.toLowerCase()).filter(Boolean);
  const targets=[...new Set(targetLinks)];
  const expectedUrl=`https://x.com/${targetHandle}/status/${targetId}`.toLowerCase();
@@ -55,8 +56,8 @@ export function commentComposer(targetId,targetHandle,account,content,action,exp
   // Reply previews omit the status anchor. Bind the complete preview to the
   // previously verified target and its still-present exact background link.
   if(!expectedTarget||expectedTarget.id!==targetId||expectedTarget.handle!==targetHandle||!expectedTarget.content||!Number.isFinite(Date.parse(expectedTarget.createdAt)))return null;
-  const targetText=article=>{
-   const own=e=>e.closest('article')===article&&!e.closest('[data-testid="quoteTweet"],div[role="link"]');
+  const targetText=(article,quote)=>{
+   const own=e=>e.closest('article')===article&&!quote?.contains(e)&&!e.closest('[data-testid="quoteTweet"],div[role="link"]');
    const texts=[...article.querySelectorAll('[data-testid="tweetText"]')].filter(e=>visible(e)&&own(e));
    const times=[...article.querySelectorAll('time')].filter(e=>visible(e)&&own(e));
    const authors=[...article.querySelectorAll('a[href]')].filter(e=>visible(e)&&own(e)&&!e.closest('[data-testid="tweetText"]')).map(a=>a.href.toLowerCase());
@@ -67,15 +68,52 @@ export function commentComposer(targetId,targetHandle,account,content,action,exp
    return texts[0];
   };
   const previews=[...dialog.querySelectorAll('article')].filter(visible);
-  const preview=previews.length===1?targetText(previews[0]):null;
-  if(!preview)return null;
+  if(previews.length!==1)return null;
+  const article=previews[0];
   const column=document.querySelector('[data-testid="primaryColumn"]')||document.querySelector('main');
   const backgrounds=[...column?.querySelectorAll('article')||[]].filter(a=>visible(a)&&!a.closest('[role="dialog"]')&&[...a.querySelectorAll('time')].some(t=>t.closest('article')===a&&!t.closest('[data-testid="quoteTweet"],div[role="link"]')&&t.closest('a[href]')?.href?.toLowerCase()===expectedUrl));
   const background=backgrounds.length===1?targetText(backgrounds[0]):null;
   if(background?.innerText.replace(/\r\n?/g,'\n')!==expectedTarget.content)return null;
+  const rootDialog=replyToRoot&&location.origin==='https://x.com'&&location.pathname==='/compose/post';
+  let preview=targetText(article),quotedAuthor;
+  if(!preview&&rootDialog){
+   // In this composer X changes the nested quote from a link to a button.
+   // Exclude it only when its visible snapshot matches the quote in the original.
+   const readQuote=(container,selector)=>{
+    const cards=[...container.querySelectorAll(selector)].filter(card=>visible(card)&&card.closest('article')===container&&
+      card.querySelector('[data-testid="tweetText"]')&&card.querySelector('time'));
+    if(cards.length!==1)return null;
+    const card=cards[0];
+    const body=[...card.querySelectorAll('[data-testid="tweetText"]')].filter(visible);
+    const times=[...card.querySelectorAll('time')].filter(visible);
+    const avatars=[...card.querySelectorAll('[data-testid^="UserAvatar-Container-"]')].filter(visible);
+    const author=avatars[0]?.getAttribute('data-testid').slice('UserAvatar-Container-'.length).toLowerCase();
+    const time=times[0]?.getAttribute('datetime');
+    if(body.length!==1||!body[0].innerText.trim()||times.length!==1||!Number.isFinite(Date.parse(time))||
+       avatars.length!==1||!/^[a-z0-9_]{1,15}$/.test(author??''))return null;
+    return {card,author,time,body:body[0].innerText.replace(/\r\n?/g,'\n')};
+   };
+   const modalQuote=readQuote(article,'button[role="button"]');
+   const pageQuote=readQuote(backgrounds[0],'[data-testid="quoteTweet"],div[role="link"]');
+   if(!modalQuote||!pageQuote||modalQuote.author!==pageQuote.author||modalQuote.time!==pageQuote.time||
+      modalQuote.body!==pageQuote.body)return null;
+   quotedAuthor=modalQuote.author;
+   preview=targetText(article,modalQuote.card);
+  }
+  if(!preview)return null;
   const excerpt=preview.innerText.replace(/\r\n?/g,'\n');
-  if(excerpt!==expectedTarget.content){
-   if(!replyToRoot||location.origin!=='https://x.com'||location.pathname!=='/compose/post')return null;
+  if(quotedAuthor){
+   const more=preview.nextElementSibling;
+   if(visible(more)&&more.matches('button[data-testid="tweet-text-show-more-link"]')){
+    if(action==='focus'&&!editor.innerText.trim())more.click();
+    return null;
+   }
+   if(excerpt!==expectedTarget.content){
+    const teaser=/^ x\.com\/([a-z0-9_]{1,15})\/(?:s|st|sta|stat|statu|status(?:\/\d*)?)…$/i.exec(excerpt.slice(expectedTarget.content.length));
+    if(!excerpt.startsWith(expectedTarget.content)||teaser?.[1].toLowerCase()!==quotedAuthor)return null;
+   }
+  }else if(excerpt!==expectedTarget.content){
+   if(!rootDialog)return null;
    // X can render a shortened root preview alongside its exact detail page.
    const more=preview.nextElementSibling;
    const shortened=visible(more)&&more.getAttribute('data-testid')==='tweet-text-show-more-link'&&
@@ -97,7 +135,7 @@ export function commentComposer(targetId,targetHandle,account,content,action,exp
    }
   }
  }
- const editor=editors[0],text=editor.innerText.replace(/\r\n?/g,'\n');
+ const text=editor.innerText.replace(/\r\n?/g,'\n');
  const buttons=[...dialog.querySelectorAll('[data-testid="tweetButton"], [data-testid="tweetButtonInline"]')].filter(visible);
  const ready=text===content&&buttons.length===1&&!buttons[0].disabled&&buttons[0].getAttribute('aria-disabled')!=='true';
  if(action==='focus'){if(text.trim())return null;editor.focus();return document.activeElement===editor;}
