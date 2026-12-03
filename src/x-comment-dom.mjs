@@ -36,7 +36,7 @@ export function openCommentTarget(targetId,targetHandle){
  if(buttons.length!==1)return false;
  buttons[0].scrollIntoView({block:'center'});buttons[0].click();return true;
 }
-export function commentComposer(targetId,targetHandle,account,content,action,expectedTarget){
+export function commentComposer(targetId,targetHandle,account,content,action,expectedTarget,replyToRoot=false){
  const visible=e=>!!e&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';
  const menu=document.querySelector('[data-testid="SideNav_AccountSwitcher_Button"]');
  if(!visible(menu))return null;
@@ -55,19 +55,47 @@ export function commentComposer(targetId,targetHandle,account,content,action,exp
   // Reply previews omit the status anchor. Bind the complete preview to the
   // previously verified target and its still-present exact background link.
   if(!expectedTarget||expectedTarget.id!==targetId||expectedTarget.handle!==targetHandle||!expectedTarget.content||!Number.isFinite(Date.parse(expectedTarget.createdAt)))return null;
-  const matches=article=>{
+  const targetText=article=>{
    const own=e=>e.closest('article')===article&&!e.closest('[data-testid="quoteTweet"],div[role="link"]');
    const texts=[...article.querySelectorAll('[data-testid="tweetText"]')].filter(e=>visible(e)&&own(e));
    const times=[...article.querySelectorAll('time')].filter(e=>visible(e)&&own(e));
    const authors=[...article.querySelectorAll('a[href]')].filter(e=>visible(e)&&own(e)&&!e.closest('[data-testid="tweetText"]')).map(a=>a.href.toLowerCase());
    const avatars=[...article.querySelectorAll('[data-testid^="UserAvatar-Container-"]')].filter(e=>visible(e)&&own(e)).map(e=>e.getAttribute('data-testid').slice('UserAvatar-Container-'.length).toLowerCase());
-   return texts.length===1&&texts[0].innerText.replace(/\r\n?/g,'\n')===expectedTarget.content&&times.length===1&&times[0].getAttribute('datetime')===expectedTarget.createdAt&&new Set(avatars).size===1&&avatars[0]===targetHandle.toLowerCase()&&authors.includes(`https://x.com/${targetHandle}`.toLowerCase());
+   if(texts.length!==1||times.length!==1||times[0].getAttribute('datetime')!==expectedTarget.createdAt||
+      new Set(avatars).size!==1||avatars[0]!==targetHandle.toLowerCase()||
+      !authors.includes(`https://x.com/${targetHandle}`.toLowerCase()))return null;
+   return texts[0];
   };
   const previews=[...dialog.querySelectorAll('article')].filter(visible);
-  if(previews.length!==1||!matches(previews[0]))return null;
+  const preview=previews.length===1?targetText(previews[0]):null;
+  if(!preview)return null;
   const column=document.querySelector('[data-testid="primaryColumn"]')||document.querySelector('main');
   const backgrounds=[...column?.querySelectorAll('article')||[]].filter(a=>visible(a)&&!a.closest('[role="dialog"]')&&[...a.querySelectorAll('time')].some(t=>t.closest('article')===a&&!t.closest('[data-testid="quoteTweet"],div[role="link"]')&&t.closest('a[href]')?.href?.toLowerCase()===expectedUrl));
-  if(backgrounds.length!==1||!matches(backgrounds[0]))return null;
+  const background=backgrounds.length===1?targetText(backgrounds[0]):null;
+  if(background?.innerText.replace(/\r\n?/g,'\n')!==expectedTarget.content)return null;
+  const excerpt=preview.innerText.replace(/\r\n?/g,'\n');
+  if(excerpt!==expectedTarget.content){
+   if(!replyToRoot||location.origin!=='https://x.com'||location.pathname!=='/compose/post')return null;
+   // X can render a shortened root preview alongside its exact detail page.
+   const more=preview.nextElementSibling;
+   const shortened=visible(more)&&more.getAttribute('data-testid')==='tweet-text-show-more-link'&&
+    excerpt.trim()&&expectedTarget.content.startsWith(excerpt);
+   if(!shortened){
+    // A root with photos can end in an X media link in the dialog preview.
+    const media=preview.lastElementChild;
+    const label=media?.innerText?.replace(/\r\n?/g,'\n');
+    if(!media?.matches('span[dir="ltr"]')||media.querySelector('span[aria-hidden="true"]')?.textContent!=='https://'||
+       !/^https:\/\/\s*pic\.x\.com\/[A-Za-z0-9]+$/.test(label??'')||
+       !excerpt.endsWith(label)||excerpt.slice(0,-label.length).trimEnd()!==expectedTarget.content.trimEnd())return null;
+    const article=backgrounds[0];
+    const photo=[...article.querySelectorAll('[data-testid="tweetPhoto"]')].some(el=>{
+     if(!visible(el)||el.closest('article')!==article||el.closest('[data-testid="quoteTweet"],div[role="link"]'))return false;
+     const url=el.closest('a[href]')?.href.toLowerCase()??'';
+     return url.startsWith(expectedUrl)&&/^\/photo\/[1-4]$/.test(url.slice(expectedUrl.length));
+    });
+    if(!photo)return null;
+   }
+  }
  }
  const editor=editors[0],text=editor.innerText.replace(/\r\n?/g,'\n');
  const buttons=[...dialog.querySelectorAll('[data-testid="tweetButton"], [data-testid="tweetButtonInline"]')].filter(visible);
