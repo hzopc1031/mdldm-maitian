@@ -36,21 +36,59 @@ export function openCommentTarget(targetId,targetHandle){
  if(buttons.length!==1)return false;
  buttons[0].scrollIntoView({block:'center'});buttons[0].click();return true;
 }
-export function commentComposer(targetId,targetHandle,account,content,action,expectedTarget,replyToRoot=false){
+export function commentComposer(targetId,targetHandle,account,content,action,expectedTarget,replyToRoot=false,inlineRoot=false){
  const visible=e=>!!e&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';
  const menu=document.querySelector('[data-testid="SideNav_AccountSwitcher_Button"]');
  if(!visible(menu))return null;
  const handles=[...(menu.innerText.match(/@[A-Za-z0-9_]{1,15}/g)||[]).map(h=>h.slice(1)),...menu.querySelectorAll('[data-testid^="UserAvatar-Container-"]')].map(e=>typeof e==='string'?e:e.getAttribute('data-testid').replace('UserAvatar-Container-','')).map(h=>h.toLowerCase());
  const identities=[...new Set(handles)];if(identities.length!==1||identities[0]!==account.toLowerCase())return null;
+ const expectedUrl=`https://x.com/${targetHandle}/status/${targetId}`.toLowerCase();
+ const blocked=composer=>[...composer.querySelectorAll('[data-testid="attachments"], [role="alert"], [aria-busy="true"]')].some(visible);
+ const operate=(editor,buttons)=>{
+  const text=editor.innerText.replace(/\r\n?/g,'\n');
+  const ready=text===content&&buttons.length===1&&!buttons[0].disabled&&buttons[0].getAttribute('aria-disabled')!=='true';
+  if(action==='focus'){if(text.trim())return null;editor.focus();return document.activeElement===editor;}
+  if(action==='submit'){if(!ready)return null;buttons[0].click();return true;}
+  return {empty:!text.trim(),ready,text};
+ };
+ if(inlineRoot){
+  // The native inline editor occupies the same timeline cell as the root post.
+  if(!replyToRoot||location.href.toLowerCase()!==expectedUrl||expectedTarget?.id!==targetId||
+     expectedTarget.handle!==targetHandle||!expectedTarget.content||
+     !Number.isFinite(Date.parse(expectedTarget.createdAt))||
+     [...document.querySelectorAll('[role="dialog"]')].some(visible))return null;
+  const column=document.querySelector('[data-testid="primaryColumn"]');
+  if(!visible(column))return null;
+  const owned=(article,el)=>el.closest('article')===article&&!el.closest('[data-testid="quoteTweet"],div[role="link"]');
+  const roots=[...column.querySelectorAll('article')].filter(a=>visible(a)&&[...a.querySelectorAll('time')].some(t=>
+    visible(t)&&owned(a,t)&&t.closest('a[href]')?.href.toLowerCase()===expectedUrl&&
+    t.getAttribute('datetime')===expectedTarget.createdAt));
+  if(roots.length!==1)return null;
+  const root=roots[0],cell=root.closest('[data-testid="cellInnerDiv"]');
+  if(!cell||!column.contains(cell))return null;
+  const texts=[...root.querySelectorAll('[data-testid="tweetText"]')].filter(e=>visible(e)&&owned(root,e));
+  const authors=[...root.querySelectorAll('[data-testid="User-Name"] a[href]')].filter(e=>visible(e)&&owned(root,e));
+  if(texts.length!==1||texts[0].innerText.replace(/\r\n?/g,'\n')!==expectedTarget.content||
+     !authors.some(a=>a.href.toLowerCase()===`https://x.com/${targetHandle}`.toLowerCase()))return null;
+  const editors=[...cell.querySelectorAll('[data-testid="tweetTextarea_0"]')]
+    .filter(e=>visible(e)&&e.isContentEditable&&!e.closest('article,[role="dialog"]'));
+  const buttons=[...cell.querySelectorAll('[data-testid="tweetButtonInline"]')]
+    .filter(e=>visible(e)&&!e.closest('article,[role="dialog"]'));
+  if(editors.length!==1||buttons.length!==1||
+     !/^(?:reply|回复|回覆|返信)$/i.test(buttons[0].innerText.trim())||
+     !(root.compareDocumentPosition(editors[0])&Node.DOCUMENT_POSITION_FOLLOWING))return null;
+  let composer=editors[0].parentElement;
+  while(composer&&composer!==cell&&!composer.contains(buttons[0]))composer=composer.parentElement;
+  if(!composer||composer===cell||composer.querySelector('article')||blocked(composer))return null;
+  return operate(editors[0],buttons);
+ }
  // X nests dialog wrappers around one composer. Count actual editors, not wrappers.
  const editors=[...document.querySelectorAll('[role="dialog"] [data-testid="tweetTextarea_0"]')].filter(e=>visible(e)&&e.isContentEditable);
  const dialog=editors.length===1?editors[0].closest('[role="dialog"]'):null;
- if(!dialog)return null;
- if(editors.length!==1||[...dialog.querySelectorAll('[data-testid="attachments"], [role="alert"], [aria-busy="true"]')].some(visible))return null;
+ if(!dialog||blocked(dialog))return null;
  const editor=editors[0];
  const targetLinks=[...dialog.querySelectorAll('article time')].filter(t=>visible(t)&&!t.closest('[data-testid="quoteTweet"],div[role="link"]')).map(t=>t.closest('a[href]')?.href?.toLowerCase()).filter(Boolean);
  const targets=[...new Set(targetLinks)];
- const expectedUrl=`https://x.com/${targetHandle}/status/${targetId}`.toLowerCase();
  if(targets.length){if(targets.length!==1||targets[0]!==expectedUrl)return null;}
  else {
   // Reply previews omit the status anchor. Bind the complete preview to the
@@ -153,10 +191,6 @@ export function commentComposer(targetId,targetHandle,account,content,action,exp
    }
   }
  }
- const text=editor.innerText.replace(/\r\n?/g,'\n');
  const buttons=[...dialog.querySelectorAll('[data-testid="tweetButton"], [data-testid="tweetButtonInline"]')].filter(visible);
- const ready=text===content&&buttons.length===1&&!buttons[0].disabled&&buttons[0].getAttribute('aria-disabled')!=='true';
- if(action==='focus'){if(text.trim())return null;editor.focus();return document.activeElement===editor;}
- if(action==='submit'){if(!ready)return null;buttons[0].click();return true;}
- return {empty:!text.trim(),ready,text};
+ return operate(editor,buttons);
 }

@@ -163,15 +163,28 @@ export async function executeXComment(task,{folder,beforeSubmit,onStage=()=>{},o
   await onContext({root,target});
   if(initial.cards.some(c=>c.handle===task.account.toLowerCase()&&c.content===task.content))throw Object.assign(Error('目标页已有本账号相同正文的评论，请核对原评论，未发送'),{code:'POSSIBLE_EXISTING'});
   const oldIds=new Set(initial.cards.map(c=>c.id)),oldToasts=new Set(initial.toastUrls);
-  if(!await page.evaluate(openCommentTarget,task.target.id,task.target.handle))throw Error('未找到指定对象自己的唯一回复按钮');
   const args=[task.target.id,task.target.handle,task.account,task.content];
   const isRoot=task.root.id===task.target.id&&task.root.handle===task.target.handle;
-  await until(()=>page.evaluate(commentComposer,...args,'focus',target,isRoot),'未核实空白回复框及其目标上下文');
+  let inlineRoot=false;
+  if(isRoot){
+   for(let i=0;i<8;i++){
+    const current=await page.evaluate(commentComposer,...args,'read',target,isRoot,true);
+    if(current){
+     if(!current.empty)throw Object.assign(Error('原帖内嵌回复框已有内容，需核对原有回复'),{code:'POSSIBLE_EXISTING'});
+     inlineRoot=true;
+     break;
+    }
+    if(i<7)await wait(300);
+   }
+  }
+  if(!inlineRoot&&!await page.evaluate(openCommentTarget,task.target.id,task.target.handle))throw Error('未找到指定对象自己的唯一回复按钮');
+  const composer=action=>page.evaluate(commentComposer,...args,action,target,isRoot,inlineRoot);
+  await until(()=>composer('focus'),'未核实空白回复框及其目标上下文');
   onStage('writing');await page.type(task.content);
-  await until(async()=>{const v=await page.evaluate(commentComposer,...args,'read',target,isRoot);return v?.ready;},'未读回完整评论正文或发送控件不可用');
+  await until(async()=>{const v=await composer('read');return v?.ready;},'未读回完整评论正文或发送控件不可用');
   await identity();await page.screenshot(path.join(folder,'before.png'));
   await beforeSubmit();intent=true;onStage('submitting');
-  if(!await page.evaluate(commentComposer,...args,'submit',target,isRoot))throw Error('提交前回复对象、身份或正文变化，结果未确认');
+  if(!await composer('submit'))throw Error('提交前回复对象、身份或正文变化，结果未确认');
   await page.screenshot(path.join(folder,'submitted.png')).catch(()=>{});
   onStage('verifying');let candidate;
   for(let i=0;i<24&&!candidate;i++){
