@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -8,22 +7,7 @@ import { findExistingXhsEditor, originalXhsEditor, prepareXhsEditor, withXhsEdit
 import { collectXhsResearch } from './xhs-research.mjs';
 import { chromeTargetScope } from './chrome-target-scope.mjs';
 import { collectModerationDetail, locateModerationText } from './xhs-moderation.mjs';
-
-function verifyChromeOwner(profile) {
-  const rows = execFileSync('/usr/sbin/lsof', ['-nP', '-iTCP:9333', '-sTCP:LISTEN', '-Fpnc'],
-    { encoding: 'utf8', timeout: 4000 }).trim().split('\n');
-  const owners = rows.filter(line => /^p\d+$/.test(line));
-  if (owners.length !== 1 || rows.filter(line => line.startsWith('n')).join() !== 'n127.0.0.1:9333') {
-    throw Error('9333 必须由小红书专用 Chrome 在本机监听');
-  }
-  const [binary, command] = ['comm=', 'command='].map(field => execFileSync('/bin/ps',
-    ['-p', owners[0].slice(1), '-o', field], { encoding: 'utf8', timeout: 4000 }).trim());
-  const profileFlag = '--user-data-dir=' + profile;
-  if (!binary.endsWith('/Google Chrome') || !command.includes(' ' + profileFlag + ' ') ||
-      !/(?:^| )--remote-debugging-port=9333(?: |$)/.test(command)) {
-    throw Error('9333 的 Chrome 资料目录与已配置的小红书专用目录不符');
-  }
-}
+import { rememberXhsTab, verifyXhsChromeOwner } from './xhs-tab-lifecycle.mjs';
 
 async function confirmPublicPage(published) {
   const { noteId, url, title } = published;
@@ -47,12 +31,11 @@ async function confirmPublicPage(published) {
   }
 }
 
-async function run(operation, directory, taskRoot, digest, account, schedule, profile) {
+async function run(operation, directory, taskRoot, digest, account, schedule) {
   const load = name => import(pathToFileURL(path.join(directory, name)).href);
-  verifyChromeOwner(profile);
   const editor = await load('web-preview.mjs');
   if (operation === 'research') {
-    return chromeTargetScope.run({ commandTimeoutMs: 7000 }, async () =>
+    return chromeTargetScope.run({ ...chromeTargetScope.getStore(), commandTimeoutMs: 7000 }, async () =>
       collectXhsResearch(await editor.connectChrome(), JSON.parse(taskRoot)));
   }
   if (operation === 'analytics') {
@@ -127,7 +110,13 @@ async function run(operation, directory, taskRoot, digest, account, schedule, pr
 }
 
 try {
-  process.stdout.write(JSON.stringify(await run(...process.argv.slice(2))));
+  const [operation, directory, taskRoot, digest, account, schedule, profile, journal] = process.argv.slice(2);
+  verifyXhsChromeOwner(profile);
+  const result = await chromeTargetScope.run({
+    commandTimeoutMs: 10_000, closeByTarget: true,
+    onCreate: (id, url) => rememberXhsTab(journal, id, url),
+  }, () => run(operation, directory, taskRoot, digest, account, schedule));
+  process.stdout.write(JSON.stringify(result));
 } catch (error) {
   process.stdout.write(JSON.stringify({ error: error.message, rejected: error.code === 'XHS_NOTE_REJECTED' }));
 }

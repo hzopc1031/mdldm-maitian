@@ -4,6 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { createXhsAnalyticsCache } from './xhs-analytics-cache.mjs';
 import { createXhsResearchCache } from './xhs-research-cache.mjs';
+import { closeXhsOwnedTabs, xhsCleanupTargets } from './xhs-tab-lifecycle.mjs';
 
 const worker = fileURLToPath(new URL('./xhs-publishing-worker.mjs', import.meta.url));
 const route = '/api/xhs/publishing';
@@ -108,14 +109,34 @@ export function createXhsPublishing({ db, home, root, settings, browserRun, reda
       error: '服务重启，操作结果待核对' });
   }
 
+  async function cleanup(journal, taskRoot, operation, result) {
+    try {
+      const targets = xhsCleanupTargets(journal, taskRoot, operation, result);
+      const { remaining } = await closeXhsOwnedTabs(config.chromeProfile, targets);
+      if (remaining.length) console.warn(`[xhs/标签] ${operation} 有 ${remaining.length} 个自有标签尚未关闭`);
+    } catch (error) {
+      console.warn(`[xhs/标签] ${operation} 清理失败：${redactor?.(error.message) ?? error.message}`);
+    }
+  }
+
   const run = browserRun ?? (async (operation, record, taskRoot, digest) => {
     const { execFile } = await import('node:child_process');
-    const { stdout } = await promisify(execFile)(process.execPath,
-      [worker, operation, config.directory, taskRoot, digest, record.account, record.scheduledFor, config.chromeProfile],
-      { cwd: root, timeout: 150_000, maxBuffer: 1_048_576, env: {
-        ...process.env, MAITIAN_HUB_DIR: root, MAITIAN_PUBLISHER_DIR: config.publisherDirectory, MAITIAN_CONFIG: chromeConfig,
-      } });
-    return JSON.parse(stdout);
+    const scratch = fs.mkdtempSync(path.join(workspace, '.chrome-'));
+    const journal = path.join(scratch, 'targets.jsonl');
+    let result;
+    try {
+      const { stdout } = await promisify(execFile)(process.execPath,
+        [worker, operation, config.directory, taskRoot, digest, record.account, record.scheduledFor, config.chromeProfile, journal],
+        { cwd: root, timeout: 150_000, maxBuffer: 1_048_576, env: {
+          ...process.env, MAITIAN_HUB_DIR: root, MAITIAN_PUBLISHER_DIR: config.publisherDirectory, MAITIAN_CONFIG: chromeConfig,
+        } });
+      result = JSON.parse(stdout);
+      return result;
+    } finally {
+      await cleanup(journal, taskRoot, operation, result);
+      try { fs.rmSync(scratch, { recursive: true, force: true }); }
+      catch { console.warn('[xhs/标签] 无法移除本地临时记录'); }
+    }
   });
 
   function readStatus(id) {
@@ -234,12 +255,17 @@ export function createXhsPublishing({ db, home, root, settings, browserRun, reda
       const operations = record.operations ?? [];
       assert(!fs.existsSync(attemptFile) && !record.noteId && !record.url && !record.publishedAt &&
         !operations.some(operation => operation.action === 'submit'), '原稿已有提交或平台回执记录，不能释放预览占位', 409);
-      if (record.state === 'preview_discarded') return record;
       const state = 'preview_discarded';
       const at = nowIso();
-      return save({ ...record, state, error: null, updatedAt: at, operations: [
+      const discarded = record.state === state ? record : save({ ...record, state, error: null, updatedAt: at, operations: [
         ...operations, { action: 'discard', actor: submittedBy, state, startedAt: at, finishedAt: at },
       ] });
+      if (!browserRun) {
+        running = true;
+        try { await cleanup(null, taskRoot, 'discard'); }
+        finally { running = false; }
+      }
+      return discarded;
     }
     if (input.action === 'preview' || input.action === 'submit') {
       scheduledTime(record.scheduledFor);

@@ -105,7 +105,17 @@ export const chrome = {
     async update(id, { active } = {}) { await connect(); if (active) await raw('Target.activateTarget', { targetId: tabOf(id).targetId }); return { id }; },
     async remove(ids) {
       await connect();
-      for (const id of [].concat(ids)) { const t = tabs.get(id); if (!t) continue; await session(id).catch(() => {}); await raw('Target.closeTarget', { targetId: t.targetId }).catch(() => {}); }
+      for (const id of [].concat(ids)) {
+        const t = tabs.get(id);
+        if (!t) continue;
+        if (chromeTargetScope.getStore()?.closeByTarget) {
+          const closed = await raw('Target.closeTarget', { targetId: t.targetId });
+          if (!closed?.success) throw Error('Chrome 未确认关闭标签');
+          continue;
+        }
+        await session(id).catch(() => {});
+        await raw('Target.closeTarget', { targetId: t.targetId }).catch(() => {});
+      }
     },
   },
   debugger: {

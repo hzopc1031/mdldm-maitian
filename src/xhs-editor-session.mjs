@@ -65,8 +65,10 @@ export async function findExistingXhsEditor(editor, candidate, account, {
 }
 
 export async function prepareXhsEditor(editor, project, candidate, digest, account, list = listTargets) {
+  const scope = chromeTargetScope.getStore();
   let createdTarget;
-  const uploadOrReuse = () => chromeTargetScope.run({ onCreate: (id, url) => {
+  const uploadOrReuse = () => chromeTargetScope.run({ ...scope, onCreate: (id, url) => {
+    scope?.onCreate?.(id, url);
     if (editorUrl.test(url)) createdTarget = id;
   } }, () => editor.previewWeb(project, candidate, digest, account));
   let prepared = await uploadOrReuse();
@@ -87,8 +89,9 @@ export async function prepareXhsEditor(editor, project, candidate, digest, accou
   }
   if (!targetIdPattern.test(targetId)) throw new Error('图文已预览，但没有收到原编辑页编号');
 
-  const { phase, updatedAt, id, ...details } = project.readState();
-  project.setState(phase, { ...details, editorTargetId: targetId });
+  const { phase, updatedAt, id, ownedEditorTargetId, ...details } = project.readState();
+  project.setState(phase, { ...details, editorTargetId: targetId,
+    ownedEditorTargetId: targetId === createdTarget || targetId === ownedEditorTargetId ? targetId : undefined });
   await withXhsEditor(targetId, async () => {
     const { shim, cdp } = await editor.connectChrome();
     try {
@@ -111,7 +114,7 @@ export async function prepareXhsEditor(editor, project, candidate, digest, accou
 }
 
 export function withXhsEditor(targetId, action) {
-  return chromeTargetScope.run({ targetId, commandTimeoutMs: 10_000 }, action);
+  return chromeTargetScope.run({ ...chromeTargetScope.getStore(), targetId, commandTimeoutMs: 10_000 }, action);
 }
 
 export function originalXhsEditor(project) {

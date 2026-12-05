@@ -145,7 +145,7 @@ export async function collectPublicCommentSample(connection, note, { noteId, sor
   const base = { noteId: note.noteId, source: 'public-note-visible-comments' };
   let snapshot;
   try {
-    snapshot = await chromeTargetScope.run({ commandTimeoutMs: 7000 }, () =>
+    snapshot = await chromeTargetScope.run({ ...chromeTargetScope.getStore(), commandTimeoutMs: 7000 }, () =>
       publicNote(connection, note.noteId, note.title ? { query: note.title, popular: false } : null));
   } catch { /* The creator metrics remain usable if public comments are unavailable. */ }
   return { ...base, ...commentResult(snapshot?.title === note.title ? snapshot : null, sort, limit) };

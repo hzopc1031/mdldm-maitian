@@ -73,7 +73,7 @@ function reviewDialog(action, account, noteId, title) {
 
 export async function collectModerationDetail(cdp, tab, account, { noteId, title }) {
   if (!/^[a-f0-9]{24}$/i.test(noteId ?? '') || !title) return null;
-  return chromeTargetScope.run({ commandTimeoutMs: 4500 }, async () => {
+  return chromeTargetScope.run({ ...chromeTargetScope.getStore(), commandTimeoutMs: 4500 }, async () => {
     const call = action => cdp.evaluate(tab, '(' + reviewDialog.toString() + ')(...' +
       JSON.stringify([action, account, noteId, title]) + ')');
     let opened = false;
