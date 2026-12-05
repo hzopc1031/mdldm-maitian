@@ -43,6 +43,7 @@ try {
     [navigated, 'https://example.com'], [refused, readUrl], [unfinished, origin + '/login'],
   ]);
   let verified = false;
+  let listings = 0;
   const attempted = [];
   const result = await closeXhsOwnedTabs('fixture-profile', [
     { id: editor, kind: 'editor' }, { id: temporary, kind: 'temporary' },
@@ -51,15 +52,20 @@ try {
     verifyOwner: profile => { assert.equal(profile, 'fixture-profile'); verified = true; },
     request: async route => {
       assert.ok(verified);
-      if (route === '/json/list') return { ok: true, json: () => [...tabs].map(([id, url]) => ({ id, url, type: 'page' })) };
+      if (route === '/json/list') {
+        listings += 1;
+        if (listings === 3) tabs.delete(temporary);
+        return { ok: true, json: () => [...tabs].map(([id, url]) => ({ id, url, type: 'page' })) };
+      }
       const id = route.slice('/json/close/'.length);
       attempted.push(id);
       if (id === refused) return { ok: false };
-      tabs.delete(id);
+      if (id !== temporary) tabs.delete(id);
       return { ok: true };
     },
   });
   assert.deepEqual(attempted, [editor, temporary, refused]);
+  assert.equal(listings, 3);
   assert.deepEqual(result.remaining.map(tab => tab.id), [navigated, refused, unfinished]);
   assert.ok(tabs.has(other));
 
