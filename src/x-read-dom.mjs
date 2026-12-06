@@ -45,14 +45,20 @@ export function xReadView(account, homeTab) {
   const gaps = cells.flatMap((cell, i) =>
     /^(?:Show more replies|Show probable spam|Show more|显示更多回复|显示更多|查看可能的垃圾内容)$/im.test(text(cell)) &&
     !cell.querySelector('article') ? [i] : []);
+  const statusPattern = /^https:\/\/x\.com\/([A-Za-z0-9_]{1,15})\/status\/([1-9]\d{0,24})$/;
+  const statusTimeUrl = time => {
+    const anchor = time.closest('a[href]');
+    const href = anchor?.href;
+    const latest = /^This is the latest version of this post\. Last edited(?:\s|$)/i.test(anchor?.getAttribute('aria-label') ?? '');
+    return latest ? href?.replace(/\/history$/, '') : href;
+  };
   const cards = [...column?.querySelectorAll('article[data-testid="tweet"]') ?? []].filter(visible).flatMap(article => {
     const find = selector => [...article.querySelectorAll(selector)].find(e => owned(e, article));
     const header = find('[data-testid="User-Name"]');
     const timeline = article.closest('[aria-label^="Timeline:"], [aria-label^="时间线"]');
     const cell = article.closest('[data-testid="cellInnerDiv"]');
-    const time = find('time');
-    const url = time?.closest('a[href]')?.href;
-    const match = /^https:\/\/x\.com\/([A-Za-z0-9_]{1,15})\/status\/([1-9]\d{0,24})$/.exec(url ?? '');
+    const time = [...article.querySelectorAll('time')].find(e => owned(e, article) && statusPattern.test(statusTimeUrl(e) ?? ''));
+    const match = time && statusPattern.exec(statusTimeUrl(time) ?? '');
     if (!match || !header) return [];
     const handle = match[1].toLowerCase(), id = match[2];
     const profileLinks = [...header.querySelectorAll('a[href]')].filter(e =>

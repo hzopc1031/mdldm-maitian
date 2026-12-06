@@ -7,7 +7,11 @@ export function commentPageView(replyUrl){
   if(!visible(article))continue;
   const owned=e=>e.closest('article')===article&&!e.closest('[data-testid="quoteTweet"],div[role="link"]');
   const times=[...article.querySelectorAll('time')].filter(e=>visible(e)&&owned(e));
-  const links=times.map(t=>({time:t,url:t.closest('a[href]')?.href})).filter(x=>/^https:\/\/x\.com\/[A-Za-z0-9_]{1,15}\/status\/[1-9]\d{0,24}$/.test(x.url||''));
+  const links=times.map(time=>{
+   const anchor=time.closest('a[href]'),href=anchor?.href;
+   const latest=/^This is the latest version of this post\. Last edited(?:\s|$)/i.test(anchor?.getAttribute('aria-label')??'');
+   return {time,url:latest?href?.replace(/\/history$/,''):href};
+  }).filter(x=>/^https:\/\/x\.com\/[A-Za-z0-9_]{1,15}\/status\/[1-9]\d{0,24}$/.test(x.url||''));
   const ids=[...new Set(links.map(x=>x.url.split('/').at(-1)))];if(ids.length!==1)continue;
   const link=links[0],m=/^https:\/\/x\.com\/([^/]+)\/status\/(\d+)$/.exec(link.url);
   const texts=[...article.querySelectorAll('[data-testid="tweetText"]')].filter(e=>visible(e)&&owned(e));
@@ -27,9 +31,12 @@ export function commentPageView(replyUrl){
 export function openCommentTarget(targetId,targetHandle){
  const visible=e=>!!e&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';
  const column=document.querySelector('[data-testid="primaryColumn"]')||document.querySelector('main');
+ const expectedUrl=`https://x.com/${targetHandle}/status/${targetId}`.toLowerCase();
  const matches=[...column?.querySelectorAll('article')||[]].filter(article=>visible(article)&&[...article.querySelectorAll('time')].some(t=>{
   if(t.closest('article')!==article||t.closest('[data-testid="quoteTweet"],div[role="link"]'))return false;
-  return t.closest('a[href]')?.href?.toLowerCase()===`https://x.com/${targetHandle}/status/${targetId}`.toLowerCase();
+  const anchor=t.closest('a[href]'),href=anchor?.href?.toLowerCase();
+  if(href===expectedUrl)return true;
+  return visible(t)&&href===expectedUrl+'/history'&&/^This is the latest version of this post\. Last edited(?:\s|$)/i.test(anchor.getAttribute('aria-label')??'');
  }));
  if(matches.length!==1)return false;
  const article=matches[0],buttons=[...article.querySelectorAll('[data-testid="reply"]')].filter(b=>visible(b)&&b.closest('article')===article&&!b.closest('[data-testid="quoteTweet"],div[role="link"]'));
@@ -43,6 +50,11 @@ export function commentComposer(targetId,targetHandle,account,content,action,exp
  const handles=[...(menu.innerText.match(/@[A-Za-z0-9_]{1,15}/g)||[]).map(h=>h.slice(1)),...menu.querySelectorAll('[data-testid^="UserAvatar-Container-"]')].map(e=>typeof e==='string'?e:e.getAttribute('data-testid').replace('UserAvatar-Container-','')).map(h=>h.toLowerCase());
  const identities=[...new Set(handles)];if(identities.length!==1||identities[0]!==account.toLowerCase())return null;
  const expectedUrl=`https://x.com/${targetHandle}/status/${targetId}`.toLowerCase();
+ const statusTimeUrl=t=>{
+  const anchor=t.closest('a[href]'),href=anchor?.href?.toLowerCase();
+  return href===expectedUrl+'/history'&&/^This is the latest version of this post\. Last edited(?:\s|$)/i.test(anchor.getAttribute('aria-label')??'')
+   ?expectedUrl:href;
+ };
  const blocked=composer=>[...composer.querySelectorAll('[data-testid="attachments"], [role="alert"], [aria-busy="true"]')].some(visible);
  const operate=(editor,buttons)=>{
   const text=editor.innerText.replace(/\r\n?/g,'\n');
@@ -61,7 +73,7 @@ export function commentComposer(targetId,targetHandle,account,content,action,exp
   if(!visible(column))return null;
   const owned=(article,el)=>el.closest('article')===article&&!el.closest('[data-testid="quoteTweet"],div[role="link"]');
   const roots=[...column.querySelectorAll('article')].filter(a=>visible(a)&&[...a.querySelectorAll('time')].some(t=>
-    visible(t)&&owned(a,t)&&t.closest('a[href]')?.href.toLowerCase()===expectedUrl&&
+    visible(t)&&owned(a,t)&&statusTimeUrl(t)===expectedUrl&&
     t.getAttribute('datetime')===expectedTarget.createdAt));
   if(roots.length!==1)return null;
   const root=roots[0],cell=root.closest('[data-testid="cellInnerDiv"]');
@@ -87,7 +99,7 @@ export function commentComposer(targetId,targetHandle,account,content,action,exp
  const dialog=editors.length===1?editors[0].closest('[role="dialog"]'):null;
  if(!dialog||blocked(dialog))return null;
  const editor=editors[0];
- const targetLinks=[...dialog.querySelectorAll('article time')].filter(t=>visible(t)&&!t.closest('[data-testid="quoteTweet"],div[role="link"]')).map(t=>t.closest('a[href]')?.href?.toLowerCase()).filter(Boolean);
+ const targetLinks=[...dialog.querySelectorAll('article time')].filter(t=>visible(t)&&!t.closest('[data-testid="quoteTweet"],div[role="link"]')).map(statusTimeUrl).filter(Boolean);
  const targets=[...new Set(targetLinks)];
  if(targets.length){if(targets.length!==1||targets[0]!==expectedUrl)return null;}
  else {
@@ -109,7 +121,7 @@ export function commentComposer(targetId,targetHandle,account,content,action,exp
   if(previews.length!==1)return null;
   const article=previews[0];
   const column=document.querySelector('[data-testid="primaryColumn"]')||document.querySelector('main');
-  const backgrounds=[...column?.querySelectorAll('article')||[]].filter(a=>visible(a)&&!a.closest('[role="dialog"]')&&[...a.querySelectorAll('time')].some(t=>t.closest('article')===a&&!t.closest('[data-testid="quoteTweet"],div[role="link"]')&&t.closest('a[href]')?.href?.toLowerCase()===expectedUrl));
+  const backgrounds=[...column?.querySelectorAll('article')||[]].filter(a=>visible(a)&&!a.closest('[role="dialog"]')&&[...a.querySelectorAll('time')].some(t=>t.closest('article')===a&&!t.closest('[data-testid="quoteTweet"],div[role="link"]')&&statusTimeUrl(t)===expectedUrl));
   const background=backgrounds.length===1?targetText(backgrounds[0]):null;
   if(background?.innerText.replace(/\r\n?/g,'\n')!==expectedTarget.content)return null;
   const rootDialog=replyToRoot&&location.origin==='https://x.com'&&location.pathname==='/compose/post';
