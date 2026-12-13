@@ -1,3 +1,4 @@
+import {channelNames,channelAngles,channelQuery,lanes,mixedRank} from './topic-channels.js';
 import {rankTopic,trim} from './topic-rank.js';
 const hour=3600000;
 const sourceNames={list:'X 列表',search_top:'热门搜索',search_latest:'最新搜索',home_following:'正在关注',
@@ -42,13 +43,14 @@ function headline(p) {
   return (first.length>=13?first:s).slice(0,58)||'媒体帖 · @'+p.author;
 }
 
-export function summarize(t,works=[]) {
-  const {posts,p,authors,age,weak,heat}=rankTopic(t);
-  const angle=writing(p);
+export function summarize(t,works=[],plan) {
+  const ranked=plan?.mixed?mixedRank(t,plan):rankTopic(t);
+  const {posts,p}=ranked;
+  const angle=plan?.mixed&&['life','entertainment','tech'].includes(ranked.channel)?channelAngles(ranked):writing(p);
   const title=t.title||headline(p);
   const terms=tokens(title);
   const related=works.filter(w=>w.url===p.url || [...terms].filter(word=>w.words.has(word)).length>=3).slice(0,2);
-  return {...t,posts,p,authors,age,weak,angle,title,related,heat,
+  return {...t,...ranked,angle,title,related,
     hay:[title,t.note,...posts.map(x=>x.author+' '+x.content)].join(' ').toLowerCase()};
 }
 
@@ -63,8 +65,9 @@ export function mountTopics(root,initial,episodes,{esc,toast}) {
     /^https:\/\/x\.com\/[\w]+\/status\/\d+$/i.test(t.url)).map(t=>({url:t.url,name:e.name,words:tokens(e.name||'')})));
   const opts=(o,x)=>Object.entries(o).map(([k,v])=>`<option value="${esc(k)}" ${k===x?'selected':''}>${esc(v)}</option>`).join('');
   const tabs={all:'话题榜',mine:'我来写',gemini:'Gemini 参考',skip:'已搁置',weak:'低信息'};
-  const eligible=t=>!t.weak && t.owner!=='skip';
-  const facets=[
+  if(data.plan?.tech)tabs.tech='已收技术帖';
+  const eligible=t=>!t.weak && t.owner!=='skip' && t.channel!=='tech';
+  const baseFacets=[
     ['all','全部话题','当前分组的话题',()=>true],
     ['fresh','近 12 小时','近期新帖',t=>t.age<=12],
     ['hot','48 小时','热点候选',t=>t.age<=48],
@@ -73,7 +76,14 @@ export function mountTopics(root,initial,episodes,{esc,toast}) {
     ['growth','有增速','已有可比较快照',t=>!!t.p.speed],
     ['old','常青库','超过 48 小时',t=>t.age>48&&isFinite(t.age)]
   ];
-  const latest=initial.sources[0]||{source:'search_top',query:'Codex OR Gemini OR Claude',lang:'zh',limit:30};
+  const mixed=!!data.plan?.mixed;
+  const facets=mixed?[
+    baseFacets[0],['today','今日发布','北京时间当天',t=>t.isToday],
+    ['life','生活','日常、宠物与职场',t=>t.channel==='life'],
+    ['entertainment','娱乐','影视、音乐与演出',t=>t.channel==='entertainment'],
+    ['news','娱乐动态','有明确事件关键词，需核实',t=>t.news],baseFacets[3],baseFacets[5]
+  ]:baseFacets;
+  const latest=mixed?{source:'search_top',query:channelQuery(data.plan.slots[0][1]),lang:'zh',limit:20}:initial.sources[0]||{source:'search_top',query:'Codex OR Gemini OR Claude',lang:'zh',limit:30};
   root.innerHTML=`
   <div class="xt-heading">
     <h1>今日爆款选题</h1><span class="xt-version"></span>
@@ -90,6 +100,7 @@ export function mountTopics(root,initial,episodes,{esc,toast}) {
     <button data-do="scan" class="xt-fire">采集 X</button><button data-do="review">复扫前 10 帖</button>
   </div>
   <div class="xt-recent"></div>
+  <div class="xt-extra"></div>
   <div id="xt-message" role="status"></div>
   <div class="xt-stats"></div>
   <div class="xt-bar"><div class="xt-tabs"></div>
@@ -130,11 +141,22 @@ export function mountTopics(root,initial,episodes,{esc,toast}) {
     if(!s)return;
     const {listUrl,query}=scheduleSources();
     const next=s.next?.[0],last=s.events?.[0];
+    const job=n=>n.lane?lanes[n.lane].name+(n.source==='review'?'复扫':''):sourceNames[n.source];
     toggle.classList.toggle('on',!!s.enabled);
     toggle.textContent=s.enabled?'自动采集 · 已开启':s.blocked?'自动采集 · 不可用':s.reason?'自动采集 · 已暂停':'自动采集 · 未开启';
     find('#xt-next').textContent=s.running?'正在采样…':s.blocked||s.reason||
-      (next?'下次 '+stamp(next.at)+' '+sourceNames[next.source]+(last&&last.result!=='ok'?' · 上次'+(last.result==='skip'?'跳过':'失败'):''):'');
+      (next?'下次 '+stamp(next.at)+' '+job(next)+(last&&last.result!=='ok'?' · 上次'+(last.result==='skip'?'跳过':'失败'):''):'');
     if(s.blocked){box.textContent=s.blocked;return;}
+    if(s.mixed){
+      const hm=(h,m)=>String(h).padStart(2,'0')+':'+m;
+      box.innerHTML=`<div class="xt-plan-head"><strong>生活与娱乐 · 各两轮</strong><small>北京时间 · 仅 @${esc(data.handle)}</small>
+        <button style="margin-left:auto" data-do="schedule">${s.enabled?'暂停自动采集':'恢复自动采集'}</button></div>
+        <div class="xt-rotations">${s.slots.map(([h,key])=>`<div><b>${lanes[key].name}</b><p>${hm(h,19)} 采集　${hm(h+1,45)} 复扫</p></div>`).join('')}</div>
+        <small>每轮最多采集 20 帖，86 分钟后优先复扫同类代表帖，最多 6 帖。浏览器占用或发布待核验时跳过。${s.tech?'硬核 AI 仅供手选，不增加定时任务。':''}</small>
+        <div class="xt-plan-next">${s.enabled?'接下来　'+s.next.map(n=>stamp(n.at)+' '+job(n)).join('　'):esc(s.reason)}${s.running?'　进行中的一轮会正常结束。':''}</div>
+        ${s.events.map(r=>`<div class="xt-plan-event"><span>${stamp(r.at)}</span><b>${job(r)}</b><span>${r.result==='ok'?'新增 '+r.added+' · 更新 '+r.updated+(r.missed?' · 未读到 '+r.missed:''):(r.result==='skip'?'跳过':'失败')+' · '+esc(r.message)}</span></div>`).join('')}`;
+      return;
+    }
     const action=s.enabled?'暂停自动采集':s.listUrl?'恢复自动采集':'开启自动采集';
     const allowed=s.enabled||(!s.running&&listUrl&&query);
     box.innerHTML=`<div class="xt-plan-head"><strong>自动采集与复扫</strong><small>北京时间 · 每天 07:17–23:43 · 仅 @${esc(data.handle)}</small>
@@ -159,23 +181,34 @@ export function mountTopics(root,initial,episodes,{esc,toast}) {
     const last=data.runs[0];
     find('h1').textContent=last&&stamp(last.at).slice(0,5)!==stamp(Date.now()).slice(0,5)?'选题雷达 · 历史快照':'今日爆款选题';
     find('.xt-version').textContent=last?stamp(last.at)+' 版':'尚未采样';
+    if(mixed)find('h1').textContent='今日选题 · 生活与娱乐';
     const count=data.topics.reduce((n,t)=>n+t.posts.length,0);
     find('.xt-recent').innerHTML=`<b>${count} 帖 · ${data.topics.length} 题</b>${data.sources.map((s,i)=>
       `<button data-preset="${i}">${sourceNames[s.source]} ${esc(s.query||s.listUrl?.split('/').at(-1)||'')}</button>`).join('')}`;
-    find('.xt-more div').innerHTML=`<p>只统计可见样本。列表显示每题最具代表性的一帖，不累加阅读。综合推荐按阅读、收藏、点赞与增速的对数加权，结合作者数，按 48 小时半衰期衰减。短句、回复、转帖和部分推广单列。</p>
+    if(mixed){
+      const benchmark=data.plan.example,technical=data.technical||[];
+      find('.xt-recent').innerHTML=`<b>${count} 帖 · ${data.topics.length} 题</b>`+
+        Object.entries(lanes).map(([key,l])=>`<button data-lane="${key}" title="填入搜索条件">${l.name}</button>`).join('')+
+        (data.plan.tech?`<button class="xt-tech" data-do="tech" aria-expanded="false">硬核 AI 备选 · ${technical.length} ▾</button>`:'')+
+        (benchmark?`<a class="xt-history" href="${esc(benchmark.url)}" target="_blank" rel="noreferrer" title="${esc(benchmark.excerpt)}">历史样本 · 影视奖项 ${fmt(benchmark.views)} 阅读 ↗</a>`:'');
+      find('.xt-extra').innerHTML=data.plan.tech?`<section class="xt-panel xt-techlist" hidden><b>实习生视角 · 技术备选</b>
+        <p>近 72 小时主号搜索样本，按收藏、阅读排序。仅供参考，不进入生活娱乐排名。点「用本号读取」将用当前账号核对，符合条件的内容进入「已收技术帖」。</p>
+        ${technical.map((p,i)=>`<div><a href="${esc(p.url)}" target="_blank" rel="noreferrer">@${esc(p.author)} · ${esc(p.excerpt)} ↗</a><small>${fmt(p.bookmarks)} 藏 · ${fmt(p.views)} 阅</small><button data-tech="${i}">用本号读取</button></div>`).join('')||'暂无符合条件的技术样本。'}</section>`:'';
+    }
+    find('.xt-more div').innerHTML=`<p>只统计可见样本。列表显示每题最具代表性的一帖，不累加阅读。综合推荐按阅读、收藏、点赞与增速的对数加权，结合作者数，按 ${mixed?16:48} 小时半衰期衰减。${mixed?'副号优先今天，另看回复、转发及娱乐事件信号。生活娱乐各两次采集，不限制上榜比例。娱乐动态只代表采集范围内的线索，需看官方来源。无关素材与低信息项单列。':'短句、回复、转帖和部分推广单列。'}</p>
       <p>两次快照至少间隔 15 分钟，优先取最接近两小时的一次，最长间隔 24 小时。缩写值为估算，缺失及计数回退不算增速。原帖可能已编辑。未分配且没有笔记或人工整理的素材在 30 天未采样后清理。</p>
       ${data.runs.map(r=>`<div>${stamp(r.at)}　${r.automatic?"自动":"手动"} · ${sourceNames[r.source]}　浏览 ${r.scanned} 条　新收 ${r.added} 条　更新 ${r.updated} 条　自动合并 ${r.merged} 条</div>`).join('')}`;
   }
   function selectRows(){
-    const all=data.topics.map(t=>summarize(t,works));
-    const inPool=(t,v)=>v==='all'?eligible(t):v==='weak'?t.weak&&t.owner==='open':t.owner===v;
+    const all=data.topics.map(t=>summarize(t,works,data.plan));
+    const inPool=(t,v)=>v==='all'?eligible(t):v==='tech'?t.channel==='tech'&&!t.weak&&t.owner!=='skip':v==='weak'?t.weak&&t.owner==='open':t.owner===v;
     find('.xt-tabs').innerHTML=Object.entries(tabs).map(([k,v])=>`<button data-pool="${k}" aria-pressed="${pool===k}">${v} <small>${all.filter(t=>inPool(t,k)).length}</small></button>`).join('');
     const here=all.filter(t=>inPool(t,pool));
     find('.xt-stats').innerHTML=facets.map(([key,label,hint,match])=>`<button data-facet="${key}" aria-pressed="${facet===key}">
       <span>${label}</span><b>${here.filter(match).length}<small> 题</small></b><small>${hint}</small></button>`).join('');
     const metric=t=>({heat:t.heat,rate:t.p.speed?.rate,time:-t.age,views:t.p.views,likes:t.p.likes,bookmarks:t.p.bookmarks})[order]??-Infinity;
     rows=here.filter(facets.find(f=>f[0]===facet)[3]).filter(t=>t.hay.includes(filter))
-      .sort((a,b)=>metric(b)-metric(a)||b.heat-a.heat);
+      .sort((a,b)=>(mixed&&order==='heat'?Number(b.isToday)-Number(a.isToday):0)||metric(b)-metric(a)||b.heat-a.heat);
     page=Math.max(0,Math.min(page,Math.ceil(rows.length/size)-1));
     find('[data-do="review"]').disabled=working||!rows.length;
   }
@@ -192,7 +225,7 @@ export function mountTopics(root,initial,episodes,{esc,toast}) {
     const peak=Math.max(1,...rows.map(t=>t.heat));
     const item=(t,k)=>{
       const p=t.p;
-      const flag=t.owner!=='open'?owners[t.owner]:t.related.length?'有相似稿':t.authors>1?'多人在发':t.age<=12?'12h 内':t.age>48?'历史帖':'48h 内';
+      const flag=t.owner!=='open'?owners[t.owner]:mixed?channelNames[t.channel]:t.related.length?'有相似稿':t.authors>1?'多人在发':t.age<=12?'12h 内':t.age>48?'历史帖':'48h 内';
       return `<button data-id="${t.id}" class="xt-line xt-item" aria-current="${t===current}">
         <b class="xt-no">${page*size+k+1}</b><span class="xt-title"><strong>${esc(t.title)}</strong>
         <span class="xt-tags"><em class="xt-tag ${t.owner}">${flag}</em>${esc(t.angle[0])} <span>· ${t.posts.length} 帖 / ${t.authors} 人</span></span>
@@ -213,6 +246,7 @@ export function mountTopics(root,initial,episodes,{esc,toast}) {
     const reason=[t.authors>1?`${t.authors} 位作者讨论，${t.posts.length} 条相关原帖`:`@${p.author} 的${kind}素材`,
       p.views==null?'阅读量未知':`代表帖 ${fmt(p.views)} 阅读`,
       p.bookmarks==null?'收藏数不可见':`${fmt(p.bookmarks)} 收藏，收藏率 ${rate}`].join('，')+'。';
+    const guide=mixed?`<div class="xt-guide">${t.isToday?'今日发布':'往日素材'} · ${channelNames[t.channel]}${t.news?' · 事件线索，请核对一手公告':''}${t.historyMatch?' · 参考本号影视奖项样本（+3）':''}</div>`:'';
     const refs=t.posts.slice(0,expanded?undefined:3).map(q=>`<article>
       <div class="xt-meta"><a href="${esc(q.url)}" target="_blank" rel="noreferrer">@${esc(q.author)} ↗</a>
       <span>${stamp(q.createdAt)}</span><span>${fmt(q.views)} 阅 · ${fmt(q.likes)} 赞 · ${fmt(q.bookmarks)} 藏 · ${fmt(q.replies)} 评</span></div>
@@ -223,7 +257,7 @@ export function mountTopics(root,initial,episodes,{esc,toast}) {
       </article>`).join('');
     const merge=data.topics.filter(a=>a.id!==t.id&&a.owner==='open'&&!a.note&&!a.title);
     return `<div class="xt-kicker">#${rows.indexOf(t)+1} 详情　·　${kind}<span>${owners[t.owner]}</span></div>
-      <h2>${esc(t.title)}</h2><div class="xt-reason"><b>为什么值得看</b> ${esc(reason)}
+      <h2>${esc(t.title)}</h2>${guide}<div class="xt-reason"><b>为什么值得看</b> ${esc(reason)}
       ${p.speed?`近 ${elapsed(Date.parse(p.at)-Date.parse(p.speed.from))} 平均新增 ${fmt(p.speed.rate)} 阅读 / 时。`:
         p.short?'两次相隔 '+p.short.minutes+' 分钟，新增 '+fmt(p.short.delta)+' 阅读。暂不换算时速。':p.samples===1?'仅有一次采样，建议两小时后复扫。':'有效读数间隔不足或数据缺失，暂不判断趋势。'}</div>
       <h3>代表帖 <small>点击作者查看原帖</small></h3>${refs}
@@ -232,9 +266,10 @@ export function mountTopics(root,initial,episodes,{esc,toast}) {
         <button data-do="copy">复制${t.owner==='gemini'?'参考简报':'写作卡'}</button></div>
       <small>仅标记在麦田本机，不发送给 Gemini，不进入待发队列。</small>
       <h3>可以从这几个角度写 <small>规则建议 · 需核实</small></h3>
-      ${angles.map((a,i)=>`<div class="xt-angle"><b>${['实测','对比','教程'][i]}</b>${esc(a)}</div>`).join('')}
+      ${angles.map((a,i)=>`<div class="xt-angle"><b>${(mixed?['核实','对照','切入']:['实测','对比','教程'])[i]}</b>${esc(a)}</div>`).join('')}
       <div class="xt-angle xt-opening"><b>开头</b>${esc(lead)}</div>
       <h3>账号历史 <small>按已收录作品的标题比对</small></h3>
+      ${t.historyMatch?`<a class="xt-work" target="_blank" rel="noreferrer" href="${esc(data.plan.example.url)}">影视奖项参考 · ${fmt(data.plan.example.views)} 阅 · ${fmt(data.plan.example.likes)} 赞 · ${fmt(data.plan.example.replies)} 评 · ${esc(data.plan.example.excerpt.slice(0,36))} ↗</a>`:''}
       ${t.related.map(w=>`<a class="xt-work" href="${esc(w.url)}" target="_blank" rel="noreferrer">可能写过 · ${esc(w.name)} ↗</a>`).join('')||'<small>本地作品中未匹配到相似标题，手动发布的内容可能缺失。</small>'}
       <h3>选题笔记</h3>
       <input id="xt-title" aria-label="自定义标题" maxlength="120" placeholder="自定义选题标题" value="${esc(t.title===headline(p)?'':t.title)}">
@@ -278,6 +313,16 @@ export function mountTopics(root,initial,episodes,{esc,toast}) {
       data=payload;
       find('[data-do="reload"]').textContent='读取本地记录';
       if (body?.op==='scan') clearFilters();
+      if (body?.pick) {
+        const picked=data.topics.find(t=>t.posts.some(p=>p.url===body.pick));
+        if(picked) {
+          const ranked=summarize(picked,works,data.plan);
+          pool=picked.owner!=='open'?picked.owner:ranked.weak?'weak':ranked.channel==='tech'?'tech':'all';
+          active=picked.id;
+          selectRows();
+          page=Math.max(0,Math.floor(rows.findIndex(t=>t.id===picked.id)/size));
+        }
+      }
       if (['merge','split'].includes(body?.op)) {
         facet='all';filter='';find('#xt-query').value='';
       }
@@ -317,6 +362,11 @@ export function mountTopics(root,initial,episodes,{esc,toast}) {
       b.setAttribute('aria-expanded',String(!box.hidden));
       return;
     }
+    if(d.lane){preset({source:'search_top',query:channelQuery(d.lane),lang:'zh',limit:20});return;}
+    if(op==='tech'){
+      const list=find('.xt-techlist');
+      list.hidden=!list.hidden;b.setAttribute('aria-expanded',String(!list.hidden));return;
+    }
     if ('preset' in d) {preset(data.sources[Number(d.preset)]);return;}
     if (op==='excerpt'){
       b.textContent=b.closest('article').classList.toggle('show-all')?'收起':'展开';
@@ -330,7 +380,11 @@ export function mountTopics(root,initial,episodes,{esc,toast}) {
     }
     if (d.own||op==='note')return update({op:'save',topicId:current.id,owner:d.own||current.owner,...edits()});
     if(!canLeave())return;
-    if(op==='schedule')return update({op:'schedule',enabled:!data.plan.enabled,interval:Number(find('#xt-interval').value),scheduleRevision:data.plan.revision,...scheduleSources()});
+    if(d.tech!=null){
+      const link=data.technical[Number(d.tech)].url;
+      return update({op:'scan',source:'links',links:[link],pick:link});
+    }
+    if(op==='schedule')return update({op:'schedule',enabled:!data.plan.enabled,interval:Number(find('#xt-interval')?.value||1),scheduleRevision:data.plan.revision,...scheduleSources()});
     if(op==='reload')return update(null);
     if(op==='scan'){
       const v=field.value.trim(),s=source.value;

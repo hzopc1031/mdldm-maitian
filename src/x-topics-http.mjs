@@ -74,10 +74,11 @@ export function createTopicBoard({home,accounts,collect,send,redact,scheduling})
         return send(res,200,{accountId:id,plan:schedule.status(id)});
       let state=store.load(id,selected.handle);
       if (body.op==='scan'||body.op==='review') state=await run(body,state);
-      else if(body.op==='schedule' && schedule) schedule.configure(state,body);
+      else if((body.op==='schedule'||body.op==='channel') && schedule) schedule.configure(state,body);
       else if(body.op!=='list') state=store.change(id,selected.handle,body);
       const plan=schedule?.status(id);
-      return send(res,200,{...present(state),plan});
+      const technical=plan?.tech?schedule.technicalFeed(state):undefined;
+      return send(res,200,{...present(state),plan,technical});
     } catch (e) {
       const known=Number.isInteger(e.status)&&e.status>=400&&e.status<600;
       return send(res,known?e.status:500,{code:known?e.code:'TOPICS_ERROR',

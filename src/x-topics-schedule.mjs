@@ -5,6 +5,8 @@ import {xReadAccountId,xReadError} from './x-read.mjs';
 import {present} from './x-topics.mjs';
 import {rankTopic} from './web/topic-rank.js';
 
+import {channelQuery,mixedRank,lanes,techCandidates,isAwardPost} from './web/topic-channels.js';
+
 const minute=60000;
 const iso=ms=>new Date(ms).toISOString();
 const local=ms=>new Date(ms+8*60*minute);
@@ -20,22 +22,41 @@ export function topicSlot(ms,interval=1) {
   const source=m===43?'review':index%2===0?'list':index%4===1?'search_top':'search_latest';
   return {at:iso(Math.floor(ms/minute)*minute),source};
 }
-function nextSlots(ms,interval) {
+// Fixed on purpose. Keep all primary slots and avoid Gemini's :22 posting hours.
+const rotations=[
+  [[7,'everyday'],[10,'awards'],[14,'moments'],[19,'shows']],
+  [[8,'shows'],[11,'moments'],[15,'awards'],[20,'everyday']]
+];
+export function channelSlot(ms,index){
+  const d=local(ms),h=d.getUTCHours(),m=d.getUTCMinutes();
+  if(m!==19 && m!==45)return null;
+  for(const [hour,lane] of rotations[index]||[]){
+    const review=m===45;
+    if(h!==hour+Number(review))continue;
+    const source=review?'review':'search_top';
+    return {at:iso(Math.floor(ms/minute)*minute),lane,source};
+  }
+  return null;
+}
+const slotFor=(ms,s)=>s.mixed?channelSlot(ms,s.index):topicSlot(ms,s.interval);
+function nextSlots(ms,plan) {
   const slots=[];
-  for(let t=Math.floor(ms/minute)*minute+minute;slots.length<2;t+=minute){
-    const slot=topicSlot(t,interval);
+  for(let t=Math.floor(ms/minute)*minute+minute;slots.length<2 && t<=ms+2*86400000;t+=minute){
+    const slot=slotFor(t,plan);
     if(slot)slots.push(slot);
   }
   return slots;
 }
 
-// Keep room for strong new candidates even if the writer has many saved topics.
-export function reviewTargets(state,now) {
-  const rows=present(state).topics.filter(t=>t.owner!=='skip').map(t=>({...rankTopic(t,now),owner:t.owner}))
-    .filter(({age,p,weak})=>!weak && age>=0 && age<=48 && p.views!=null &&
+export function reviewTargets(state,now,plan={},lane) {
+  const rows=present(state).topics.filter(t=>t.owner!=='skip')
+    .map(t=>({...(plan.mixed?mixedRank(t,plan,now):rankTopic(t,now)),owner:t.owner}))
+    .filter(({age,p,weak,channel})=>!weak && channel!=='tech' && age>=0 && age<=48 && p.views!=null &&
       now-Date.parse(p.at)>=75*minute && p.createdAt && now-Date.parse(p.createdAt)<=48*60*minute)
-    .sort((a,b)=>b.heat-a.heat);
-  const picks=[...rows.filter(t=>t.owner!=='open').slice(0,2),...rows.filter(t=>!t.p.speed).slice(0,2),...rows];
+    .sort((a,b)=>Number(b.isToday||false)-Number(a.isToday||false)||b.heat-a.heat);
+  const matching=lane?rows.filter(t=>t.channel===lanes[lane].channel):rows;
+  // Prioritize this round's category. Fill any open positions with other eligible posts.
+  const picks=[...matching.filter(t=>t.owner!=='open').slice(0,2),...matching.filter(t=>!t.p.speed).slice(0,2),...matching,...rows];
   return [...new Set(picks.map(t=>t.p.id))].slice(0,6);
 }
 
@@ -61,13 +82,21 @@ function lockReason(home,now) {
 
 export function createTopicScheduler({home,store,accounts,run,busy,portsFree,clock=Date.now}) {
   const file=path.join(home,'data','x-topics-schedule.json');
-  let active=false;
+  let active=null;
+  const find=(root,id)=>root.accountId===id?root:root.channels?.find(c=>c.accountId===id);
+  const conflict=()=>{throw xReadError('CONFLICT','计划刚刚变更，请读取本地记录后再操作',409);};
   function read(){
     if(!fs.existsSync(file))return {enabled:false,revision:0,events:[]};
     const s=JSON.parse(fs.readFileSync(file,'utf8'));
     if(s.schema!==1||!xReadAccountId.test(s.accountId)||!s.handle||typeof s.enabled!=='boolean'||
        !Number.isSafeInteger(s.revision)||!Array.isArray(s.events)||!s.listUrl||!s.query||![1,2].includes(s.interval))
       throw xReadError('BAD_SCHEDULE','选题计划损坏，自动任务已停止',409);
+    const channels=s.channels??[];
+    if(!Array.isArray(channels) || channels.length>2 ||
+       new Set([s.accountId,...channels.map(c=>c.accountId)]).size!==channels.length+1 ||
+       channels.some((c,i)=>c.index!==i||!xReadAccountId.test(c.accountId)||!c.handle||c.mixed!==true||
+         typeof c.tech!=='boolean'||typeof c.enabled!=='boolean'||!Array.isArray(c.events)))
+      throw xReadError('BAD_SCHEDULE','副号计划无效，自动任务已停止',409);
     return s;
   }
   function write(s) {
@@ -80,17 +109,42 @@ export function createTopicScheduler({home,store,accounts,run,busy,portsFree,clo
     }finally{fs.rmSync(tmp,{force:true});}
   }
   function status(id) {
-    let s;
-    try{s=read();}catch{return {blocked:'计划文件读取失败，已停止自动任务'};}
-    if(s.accountId && s.accountId!==id)return {blocked:'本机计划已绑定其他 X 账号'};
-    return {enabled:s.enabled,revision:s.revision,running:active,query:s.query,listUrl:s.listUrl,
-      interval:s.interval??1,reason:s.reason,events:s.events.slice(0,8),next:s.enabled?nextSlots(clock(),s.interval):[]};
+    let root;
+    try{root=read();}catch{return {blocked:'计划文件读取失败，已停止自动任务'};}
+    const s=root.accountId?find(root,id):root;
+    if(!s)return {blocked:'本账号未设置独立计划',revision:root.revision,canEnroll:(root.channels?.length??0)<2};
+    const mode=s.mixed?{mixed:true,tech:s.tech,example:s.example,handle:s.handle,slots:rotations[s.index]}:{};
+    return {...mode,enabled:s.enabled,revision:root.revision,running:active===id,query:s.query,listUrl:s.listUrl,
+      interval:s.interval??1,reason:s.reason,events:s.events.slice(0,8),next:s.enabled?nextSlots(clock(),s):[]};
+  }
+  function technicalFeed(state){
+    const root=read(),plan=find(root,state.accountId);
+    if(!plan?.mixed||!plan.tech||plan.handle!==state.handle)return [];
+    if(!accounts().some(a=>a.id===root.accountId&&a.handle===root.handle))return [];
+    return techCandidates(present(store.load(root.accountId,root.handle)),clock());
   }
   function configure(state,body) {
-    const s=read();
-    if(s.accountId && (s.accountId!==state.accountId || s.handle!==state.handle))
+    const root=read(),s=root.accountId?find(root,state.accountId):root;
+    if(body.op==='channel'){
+      if(!root.accountId||s||(root.channels?.length??0)>=2||typeof body.tech!=='boolean')
+        invalid('仅支持两个独立副号，不能覆盖已配置的账号');
+      if(body.scheduleRevision!==root.revision)conflict();
+      const channels=root.channels??=[];
+      const option={accountId:state.accountId,handle:state.handle,index:channels.length,
+        mixed:true,tech:body.tech,enabled:true,events:[],failures:0};
+      if(body.exampleId){
+        const p=present(state).topics.flatMap(t=>t.posts).find(p=>p.id===body.exampleId);
+        if(!p||p.author!==state.handle.toLowerCase()||p.views==null||p.reply||p.repost||!isAwardPost(p))
+          invalid('参考样本须为本账号可核验的奖项原帖');
+        option.example={kind:'award',url:p.url,at:p.at,createdAt:p.createdAt,views:p.views,likes:p.likes,
+          replies:p.replies,excerpt:p.content.slice(0,120)};
+      }
+      channels.push(option);
+      return write(root);
+    }
+    if(!s || (s.accountId&&s.handle!==state.handle))
       throw xReadError('ACCOUNT_CHANGED','计划绑定的账号不匹配',409);
-    if(body.scheduleRevision!==s.revision)throw xReadError('CONFLICT','计划刚刚变更，请读取本地记录后再操作',409);
+    if(body.scheduleRevision!==root.revision)conflict();
     if(typeof body.enabled!=='boolean')invalid('请明确开启或暂停');
     if(body.enabled){
       if(active)throw xReadError('BUSY','上一轮采样还未结束',409);
@@ -101,13 +155,15 @@ export function createTopicScheduler({home,store,accounts,run,busy,portsFree,clo
           invalid('请先成功采集一个列表和一个关键词搜索');
         Object.assign(s,{schema:1,accountId:state.accountId,handle:state.handle,listUrl,query});
       }
-      s.interval=body.interval??s.interval??1;
-      if(![1,2].includes(s.interval))invalid('采集间隔只能为一小时或两小时');
+      if(!s.mixed){
+        s.interval=body.interval??s.interval??1;
+        if(![1,2].includes(s.interval))invalid('采集间隔只能为一小时或两小时');
+      }
       s.failures=0;
     }else if(!s.accountId)invalid('尚未设置计划');
     s.enabled=body.enabled;
     s.reason=body.enabled?'':'手动暂停';
-    write(s);
+    write(root);
   }
   async function execute(s,slot){
     const now=clock();
@@ -119,14 +175,16 @@ export function createTopicScheduler({home,store,accounts,run,busy,portsFree,clo
     const {source}=slot;
     let body;
     if(source==='review'){
-      const postIds=reviewTargets(state,now);
+      const postIds=reviewTargets(state,now,s,slot.lane);
       if(!postIds.length)return {result:'skip',message:'暂无间隔满 75 分钟的候选'};
       body={op:'review',postIds};
+    }else if(s.mixed){
+      body={op:'scan',source,limit:20,query:channelQuery(slot.lane,now),lang:'zh'};
     }else{
       body={op:'scan',source,limit:20,...(source==='list'?{listUrl:s.listUrl,lang:'all'}:{query:s.query,lang:'zh'})};
     }
     if(!await portsFree())return {result:'skip',message:'专用浏览器已占用'};
-    if(!read().enabled||busy()||lockReason(home,clock())||topicSlot(clock(),s.interval)?.at!==slot.at)
+    if(!find(read(),s.accountId)?.enabled||busy()||lockReason(home,clock())||slotFor(clock(),s)?.at!==slot.at)
       return {result:'skip',message:'让出本轮，等待下个时段'};
     const captured=await run(body,state,true);
     const {scanned,added,updated,missed}=captured.runs[0];
@@ -135,13 +193,16 @@ export function createTopicScheduler({home,store,accounts,run,busy,portsFree,clo
   async function tick(){
     if(active)return;
     const now=clock();
-    if(!topicSlot(now))return;
-    const s=read(),slot=topicSlot(now,s.interval);
-    if(!s.enabled || !slot || (s.lastSlot && s.lastSlot>=slot.at))return;
+    if(!topicSlot(now)&&!channelSlot(now,0)&&!channelSlot(now,1))return;
+    const root=read();
+    const s=[root,...(root.channels??[])].find(p=>p.enabled&&slotFor(now,p));
+    if(!s)return;
+    const slot=slotFor(now,s);
+    if(s.lastSlot && s.lastSlot>=slot.at)return;
     // Persist the reservation before any I/O with Chrome, including across a server restart.
     s.lastSlot=slot.at;
-    write(s);
-    active=true;
+    write(root);
+    active=s.accountId;
     try{
       let event;
       try{event=await execute(s,slot);}
@@ -149,8 +210,8 @@ export function createTopicScheduler({home,store,accounts,run,busy,portsFree,clo
         const code=String(error.code||'READ_FAILED').replace(/[^A-Z0-9_]/g,'').slice(0,48);
         event=code==='BUSY'?{result:'skip',message:'有其他任务占用'}:{result:'error',message:code};
       }
-      const latest=read();
-      if(latest.accountId!==s.accountId || latest.lastSlot!==slot.at)return;
+      const nextRoot=read(),latest=find(nextRoot,s.accountId);
+      if(latest?.accountId!==s.accountId || latest.lastSlot!==slot.at)return;
       if(event.result==='error'){
         latest.failures=(latest.failures||0)+1;
         if(stopCodes.has(event.message)||latest.failures>=3){
@@ -159,9 +220,9 @@ export function createTopicScheduler({home,store,accounts,run,busy,portsFree,clo
         }
       }else if(event.result==='ok')latest.failures=0;
       latest.events=[{...slot,...event,finishedAt:iso(clock())},...latest.events].slice(0,64);
-      write(latest);
+      write(nextRoot);
       return latest.events[0];
-    }finally{active=false;}
+    }finally{active=null;}
   }
-  return {tick,status,configure};
+  return {tick,status,configure,technicalFeed};
 }

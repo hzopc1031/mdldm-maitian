@@ -156,3 +156,13 @@ body:has(#topic-board) .bgfx{display:none}
 #topic-board .xt-plan-next{color:#85511f}
 #topic-board .xt-plan-event{display:grid;gap:10px;grid-template-columns:90px 72px 1fr;font-size:12px;border-top:1px solid var(--edge);margin-top:5px;padding-top:5px}
 @media(max-width:680px){#topic-board .xt-plan-cols{grid-template-columns:1fr}}
+#topic-board .xt-rotations{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin:8px 0}
+#topic-board .xt-rotations>div{background:#f8f7f2;padding:8px 10px;border-radius:7px}
+#topic-board .xt-rotations p{color:var(--muted);font-size:12px}
+#topic-board .xt-recent .xt-tech,#topic-board .xt-history{color:#944109;background:#fff1e4;border-radius:14px;padding:2px 9px;font-weight:600}
+#topic-board .xt-guide{font-size:12px;color:#854408;margin-top:4px}
+#topic-board .xt-techlist{margin:8px 0}
+#topic-board .xt-techlist>div{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:12px;padding:5px 0;border-top:1px solid var(--edge)}
+#topic-board .xt-techlist a{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#topic-board .xt-techlist p{color:var(--muted);font-size:12px;margin:5px 0}
+@media(max-width:700px){#topic-board .xt-techlist small{display:none}#topic-board .xt-techlist>div{grid-template-columns:minmax(0,1fr) auto}}
