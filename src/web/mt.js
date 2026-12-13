@@ -21,7 +21,7 @@ const delta = (a, b) => { if (!b) return '<span style="color:var(--t3)">前 7 �
 function toast(t) { const d = document.createElement('div'); d.className = 'toast'; d.textContent = t; document.body.append(d); setTimeout(() => d.remove(), 2600); }
 function topbar(O, on) {
   const h = O.health, n = new Date();
-  return `<div class="top"><a class="logo" href="/">麦<i>田</i></a><div class="tag">内容工作台</div>${workbenchNav(on,O.siteOn)}
+  return `<div class="top"><a class="logo" href="/">麦<i>田</i></a><div class="tag">内容工作台</div>${workbenchNav(on,O.siteOn,!!O.localDashboard)}
     ${xAccountPicker(O)}<div class="lights">${healthLights(h)}</div>
     <div class="clock"><small>${n.getMonth() + 1}/${n.getDate()} 周${'日一二三四五六'[n.getDay()]}</small>${pad(n.getHours())}:${pad(n.getMinutes())}</div></div>`;
 }

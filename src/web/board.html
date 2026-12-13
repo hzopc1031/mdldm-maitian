@@ -173,7 +173,7 @@ function render() {
   const f0 = O.feed[0];
   $('#screen').innerHTML = `
   <div class="top"><a class="logo" href="/">麦<i>田</i></a><div class="tag">内容工作台</div>
-    ${workbenchNav('board',O.siteOn)}
+    ${workbenchNav('board',O.siteOn,!!O.localDashboard)}
     ${xAccountPicker(O)}<div class="lights">${healthLights(h)}</div>
     <div class="clock" id="clock"></div></div>
 

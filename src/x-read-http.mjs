@@ -25,8 +25,6 @@ export function createXReadHttp({ config, db, home, accounts, isBusy, send, secr
         endpoints: Object.fromEntries(Object.entries(endpoints).map(([key, method]) => [key, { method, path: prefix + key }])),
         feedSources: xReadSources });
     }
-    let ownedLock = false;
-    let ownsOperation = false;
     try {
       if (active || isBusy()) throw busyError();
       if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] ?? '')) {
@@ -42,6 +40,18 @@ export function createXReadHttp({ config, db, home, accounts, isBusy, send, secr
       let body;
       try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
       catch { throw xReadError('INVALID_INPUT', '请求 JSON 无效'); }
+      return send(res, 200, await execute(op, body));
+    } catch (error) {
+      return send(res, error.status ?? 400, { code: error.code ?? 'INVALID_INPUT',
+        error: redactL1(error.message, secrets), needsAttention: error.needsAttention === true });
+    }
+  }
+
+  // The topic board and the public reader must share the very same account checks and lock.
+  async function execute(op, body, options) {
+    let ownedLock = false;
+    let ownsOperation = false;
+    try {
       const input = normalizeXReadInput(op, body);
       const selected = choices().find(a => a.id === input.accountId);
       if (!selected) throw xReadError('X_ACCOUNT_LOGIN_REQUIRED', '所选独立 X 账号未确认登录', 409, true);
@@ -59,11 +69,8 @@ export function createXReadHttp({ config, db, home, accounts, isBusy, send, secr
         if (error.code !== 'ENOENT') throw xReadError('X_LOCK_UNAVAILABLE', '无法取得 X 浏览器互斥锁', 503, true);
       }
       active = ownsOperation = true;
-      const result = await read(op, input, scoped, selected.handle);
-      return send(res, 200, { ok: true, accountId: selected.id, handle: selected.handle, ...result });
-    } catch (error) {
-      return send(res, error.status ?? 400, { code: error.code ?? 'INVALID_INPUT',
-        error: redactL1(error.message, secrets), needsAttention: error.needsAttention === true });
+      const result = await read(op, input, scoped, selected.handle, options);
+      return { ok: true, accountId: selected.id, handle: selected.handle, ...result };
     } finally {
       if (ownedLock) {
         try { if (fs.readFileSync(lock, 'utf8') === String(process.pid)) fs.unlinkSync(lock); } catch { /* an absent lock is already released */ }
@@ -71,5 +78,6 @@ export function createXReadHttp({ config, db, home, accounts, isBusy, send, secr
       if (ownsOperation) active = false;
     }
   }
-  return { handle, busy: () => active };
+  return { handle, busy: () => active, collect: (body) =>
+    execute(body.postUrls ? 'metrics' : 'feed', body, { topicCards: true }) };
 }

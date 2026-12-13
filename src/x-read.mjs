@@ -116,7 +116,7 @@ export function confirmedParent(view, root, focus) {
   return thread.at(-2).url;
 }
 
-export async function readX(operation, input, scoped, handle, { browser } = {}) {
+export async function readX(operation, input, scoped, handle, { browser, topicCards = false } = {}) {
   const account = handle.toLowerCase();
   const started = Date.now();
   const budget = 116_000;
@@ -207,7 +207,12 @@ export async function readX(operation, input, scoped, handle, { browser } = {}) 
           const view = await snapshot(target.url, v => v.cards.some(a => ofTarget(a, target)));
           if (!view) attention('X_POST_UNAVAILABLE', '未读到指定公开帖：' + target.url, 422);
           const card = view.cards.find(a => ofTarget(a, target));
-          posts.push({ url: target.url, createdAt: utc(card.createdAt), ...xReadMetrics(card) });
+          const fields = { url: target.url, createdAt: utc(card.createdAt) };
+          if (topicCards) {
+            const { authorHandle, authorName, content, hasMedia, isTruncated, isRetweet, isReply, ad } = card;
+            posts.push({ ...fields, authorHandle, authorName, content, hasMedia, isTruncated, isRetweet, isReply,
+              ad, metrics: xReadMetrics(card), observedAt: sampledAt() });
+          } else posts.push({ ...fields, ...xReadMetrics(card) });
         }
         return { sampledAt: sampledAt(), ...(input.includeProfile ? { profile } : {}), posts };
       }

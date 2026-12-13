@@ -18,6 +18,7 @@ import {executeXComment,verifyXComment} from './x-comment-executor.mjs';
 import {loginNoticeKey,saveXLoginNotice} from './x-login-notice.mjs';
 import {registeredXRoutes} from './x-shared-routes.mjs';
 import {createCommentsHttp} from './comments-http.mjs';
+import {createTopicBoard} from './x-topics-http.mjs';
 import {createXReadHttp} from './x-read-http.mjs';
 import {readPrepStatus} from './prep-status.mjs';
 import {platformRules} from './platform-rules.mjs';
@@ -67,6 +68,8 @@ const dashboard = dashboardEnabled(config) && xhsPublishing.active ? createDashb
   db,home,accounts:()=>listXAccounts(db,config),xhs:xhsPublishing,...await import('./l1-store.mjs'),
   redact:message=>redactL1(message,[W.key,W.widgetToken]),
 }) : null;
+const topics = dashboard && createTopicBoard({ home, accounts: xPublishAccounts, collect: xRead.collect,
+  send, redact: message => redactL1(message, [W.key, W.widgetToken]) });
 const collectionServices = {
   getStatus:collectionStatus,
   startCollection:action=>l1Busy()?null:startL1Action(action),
@@ -449,6 +452,7 @@ export async function handle(req, res) {
     }
   }
   if(u.pathname==='/api/comments'||u.pathname.startsWith('/api/comments/'))return commentsHttp(req,res,u);
+  if (topics && u.pathname === '/api/x-topics') return topics(req, res, u);
   if(u.pathname.startsWith('/api/x-read/'))return xRead.handle(req,res,u);
   if (u.pathname === '/api/l1/status' && req.method === 'GET') {
     try{return send(res,200,{...collectionStatus(u.searchParams.get('accountId')),schedule:collectionScheduler.status(),comments:{running:comments.busy(),queued:comments.list({limit:1}).counts.queued}});}catch(error){return send(res,400,{error:error.message});}
