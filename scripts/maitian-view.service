@@ -1,0 +1,37 @@
+[Unit]
+Description=Maitian read-only HTTPS gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=maitian-web
+Group=maitian-web
+EnvironmentFile=/etc/maitian-view/origin
+Environment=HOME=/var/lib/maitian-web
+Environment=XDG_DATA_HOME=/var/lib/maitian-web/data
+Environment=XDG_CONFIG_HOME=/var/lib/maitian-web/config
+WorkingDirectory=/var/lib/maitian-web
+ExecStart=/opt/maitian-view/caddy run --config /etc/maitian-view/Caddyfile --adapter caddyfile
+Restart=on-failure
+RestartSec=30s
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/maitian-web
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+UMask=0077
+LimitNOFILE=16384
+TasksMax=96
+MemoryMax=160M
+CPUQuota=40%
+
+[Install]
+WantedBy=multi-user.target

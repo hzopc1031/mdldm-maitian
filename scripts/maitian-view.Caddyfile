@@ -1,0 +1,44 @@
+# Standalone process only. The installer must verify that tcp/443 is unused first.
+# This listener does not share the Index Atlas web server or its upstream.
+{
+	admin off
+	auto_https disable_redirects
+	servers {
+		protocols h1 h2
+	}
+}
+(viewer_upstream) {
+	reverse_proxy 127.0.0.1:19796 {
+		header_up -Cookie
+		header_up X-Real-IP {remote_host}
+		transport http {
+			dial_timeout 3s
+			response_header_timeout 18s
+		}
+	}
+}
+https://{$MAITIAN_VIEW_HOST} {
+	tls {
+		issuer acme https://acme-v02.api.letsencrypt.org/directory {
+			profile shortlived
+			disable_http_challenge
+		}
+	}
+	@assets {
+		method GET
+		path / /view.css /view.js /view
+	}
+	@auth {
+		method POST
+		path /session /logout
+	}
+	route {
+		handle @assets {
+			import viewer_upstream
+		}
+		handle @auth {
+			import viewer_upstream
+		}
+		respond 404
+	}
+}

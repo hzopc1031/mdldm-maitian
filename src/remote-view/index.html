@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>麦田 · 只读看板</title>
+  <link rel="stylesheet" href="/view.css">
+  <script defer src="/view.js"></script>
+</head>
+<body>
+<svg class="defs" aria-hidden="true" width="0" height="0"><symbol id="grain" viewBox="0 0 32 32"><path d="M6 27 26 7M10 23Q2 20 6 12Q12 15 10 23ZM16 17Q8 14 12 6Q18 9 16 17ZM10 23Q13 31 21 27Q18 21 10 23ZM16 17Q19 25 27 21Q24 15 16 17ZM21 12Q20 4 29 3Q28 12 21 12Z"/></symbol></svg>
+<main id="login">
+  <section class="door">
+    <div class="brand"><svg aria-hidden="true"><use href="#grain"/></svg>麦田</div>
+    <h1>登录只读看板</h1>
+    <p>查看选题、作品表现和采样进度</p>
+    <form id="auth">
+      <label for="key">看板访问码</label>
+      <input id="key" type="password" autocomplete="off" maxlength="96" required>
+      <button class="primary" type="submit">进入看板</button>
+      <div id="warn" role="alert"></div>
+    </form>
+    <small>请使用独立看板访问码。公共电脑使用完毕后请退出。</small>
+  </section>
+</main>
+<div id="desk" hidden>
+  <header><div class="frame head">
+    <div class="brand"><svg aria-hidden="true"><use href="#grain"/></svg>麦田 <span>只读</span></div>
+    <nav aria-label="看板栏目"><button data-page="topics">选题中心</button><button data-page="works">作品与流量</button><button data-page="trend">每日趋势</button><button data-page="plan">采样记录</button></nav>
+    <div class="controls"><select id="account" aria-label="切换 X 账号"></select><button id="exit">退出</button></div>
+  </div></header>
+  <main class="frame">
+    <section class="intro"><div><h1 id="title"></h1><p id="status"></p></div>
+      <div class="right"><span id="time"></span><button id="refresh">刷新数据</button></div></section>
+    <div id="notice" role="status"></div>
+    <section id="summary" aria-label="当前范围"></section>
+    <div id="toolbar"><div id="filters"></div><div class="right"><input id="query" type="search" aria-label="筛选内容" placeholder="搜索标题、作者或正文"><select id="sort" aria-label="排序"></select></div></div>
+    <div id="content"></div>
+    <footer>时间均为北京时间 · 数据来自家中 Mac 最近一次采样 · 刷新只读取本地记录</footer>
+  </main>
+</div>
+</body>
+</html>
