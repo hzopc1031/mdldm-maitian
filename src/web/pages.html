@@ -91,8 +91,18 @@ function xTrafficRanking() {
     :`<p class="note" data-traffic-empty>${selectedDay?'所选日期暂无已入库的 X 帖子。':'这个账号暂无入库的 X 帖子。'} <a class="text-link" href="#/system/x">前往账号与采集</a></p>`}
   </section>`;
 }
+function noteCoverage(){
+  const d=O.localDashboard;
+  if (!d || !PL.includes('xhs')) return '';
+  if (d.error || !d.fetchedAt) return '<p class="note" role="alert">'+esc(d.error || '小红书尚未取得分析数据')+'</p>';
+  return `<section class="panel"><div class="ph"><h2>小红书 · ${esc(d.account)}</h2><a class="text-link" href="#/system/xhs">更新数据 ›</a></div>
+    <p class="note">创作中心最近同步于 ${when(d.fetchedAt)}，共 ${d.published+d.excluded.length} 篇，已发布 ${d.published} 篇。</p>
+    ${d.excluded.length?`<details class="summary-more"><summary>${d.excluded.length} 篇未计入已发布统计</summary>
+      ${d.excluded.map(n=>`<p class="note">${esc(n.time)} · ${esc(n.title)} · ${esc(n.status)}</p>`).join('')}</details>`:''}
+  </section>`;
+}
 function vTraffic() {
-  const ranking=xTrafficRanking();
+  const ranking=noteCoverage()+xTrafficRanking();
   const eps = O.episodes.filter(e => e.tasks.some(t=>PL.includes(t.platform)&&t.m?.views!=null)); if (!eps.length) return `<div class="h1">数据统计</div>${ranking}${accountSummaryHTML(O.accountSummaries)}<p class="lead">尚无已选平台的作品浏览数据，可到「账号与采集」更新数据。</p><div class="btns"><a class="btn" href="#/system">前往账号与采集</a></div>`;
   const all = sum(eps, 'views'), it = sum(eps, 'inter'), byP = PL.map(p => ({ p, v: eps.reduce((s, e) => s + ((M(e, p) || {}).views || 0), 0) })).sort((a, b) => b.v - a.v);
   const e = eps.find(x => x.id === pick) || eps[0], rows = PL.map(p => ({ p, m: M(e, p), t: e.tasks.find(t => t.platform === p) })).filter(r => r.m), mx = Math.max(...rows.map(r => r.m.views || 0), 1);
@@ -139,16 +149,20 @@ function vCalendar() {
   const DAY = 864e5, now = new Date(), dow = (now.getDay() + 6) % 7, mon0 = new Date(now.getFullYear(), now.getMonth(), now.getDate() - dow + calendarOffset*7);
   const days = Array.from({ length: 7 }, (_, i) => new Date(mon0.getTime() + i * DAY)), key = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   const st = (e) => { const s = e.tasks.map(t => t.state); return s.some(x => ['failed', 'not_logged_in','unknown'].includes(x)) ? ['bad', '异常 / 需核对'] : s.some(x => ['submitted','already_exists'].includes(x)) ? ['todo','已提交，待核对'] : s.some(x => x==='draft_saved') ? ['todo','已保存草稿'] : s.some(x => ['awaiting_user', 'filled'].includes(x)) ? ['todo', '等你点发布'] : s.every(x => x === 'published' || x === 'skipped') ? ['ok', '已发布'] : s.some(x => x === 'planned') ? ['plan', '计划中'] : ['sch', '已定时']; };
+  const entries = O.localDashboard ? [...O.episodes, ...(O.localDashboard.scheduled||[])] : O.episodes;
   const calendarTime = e => e.publishedAt || e.schedule;
-  const by = {}; for (const e of O.episodes) { const at = calendarTime(e); if (!at || !Number.isFinite(Date.parse(at))) continue; const d = new Date(at); (by[key(d)] ||= []).push(e); }
+  const by = {}; for (const e of entries) { const at = calendarTime(e); if (!at || !Number.isFinite(Date.parse(at))) continue; const d = new Date(at); (by[key(d)] ||= []).push(e); }
   const unknown = O.episodes.filter(e => !calendarTime(e) || !Number.isFinite(Date.parse(calendarTime(e)))).length;
-  const today = key(now), upcoming = O.episodes.filter(e => e.schedule && Date.parse(e.schedule) > Date.now()).length;
+  const today = key(now), upcoming = entries.filter(e => e.schedule && Date.parse(e.schedule) > Date.now()).length;
   return `<div class="h1">发布日历</div><p class="lead">按发布时间和排期显示本机已入库作品。${upcoming ? `接下来还有 <b>${upcoming}</b> 期要发。` : '暂无已登记的后续排期。'}</p>
   <p class="note">采集尚未覆盖完整历史；「暂无入库记录」不代表当天没有发布。${unknown ? `另有 ${unknown} 篇作品缺少发布时间，未放入日期格。` : ''}</p>
   <div class="calendar-tools"><strong>${days[0].getMonth()+1}/${days[0].getDate()} — ${days[6].getMonth()+1}/${days[6].getDate()}</strong><div class="btns"><button class="btn" data-calendar-shift="-1">上一周</button><button class="btn" data-calendar-reset>本周</button><button class="btn" data-calendar-shift="1">下一周</button></div></div>
   <div class="panel cal"><div class="cal-h">${'一二三四五六日'.split('').map(x => `<div>周${x}</div>`).join('')}</div><div class="cal-g">${days.map(d => { const k = key(d), list = by[k] || [];
     return `<div class="cal-d${k === today ? ' today' : ''}${d < new Date(now.getFullYear(), now.getMonth(), now.getDate()) ? ' past' : ''}"><div class="cal-n">${d.getDate() === 1 || d === days[0] ? `${d.getMonth() + 1}/` : ''}${d.getDate()}${k === today ? '<span>今天</span>' : ''}<small>${list.length?list.length+'篇':''}</small></div><div class="cal-items">
-      ${list.length ? list.map(e => { const [c, t] = st(e), at = new Date(calendarTime(e)); return `<a class="cal-e ${c}" href="#/ep/${encodeURIComponent(e.id)}" title="${esc(e.name)}">${e.covers.length ? `<img src="/cover?id=${encodeURIComponent(e.id)}&k=${e.covers.includes('3x4') ? '3x4' : e.covers[0]}" alt="">` : ''}<div><b>${esc(e.nick)}</b><span><i></i>${e.dateOnly?'仅日期':`${pad(at.getHours())}:${pad(at.getMinutes())}`} · ${t}${e.views > 1 ? ' · ' + fmt(e.views) : ''}</span></div></a>`; }).join('') : `<p class="cal-empty">${k > today ? '暂无排期' : '暂无入库记录'}</p>`}</div></div>`; }).join('')}</div></div>
+      ${list.length ? list.map(e => { const [c, t] = st(e), at = new Date(calendarTime(e));
+        const receipt = O.localDashboard?.scheduled?.includes(e);
+        const label = receipt ? (at.getTime()>Date.now()?'已定时':'已定时，待核对') : t;
+        return `<a class="cal-e ${c}" href="${receipt?'/xhs-publishing':'#/ep/'+encodeURIComponent(e.id)}" title="${esc(e.name)}">${e.covers.length ? `<img src="/cover?id=${encodeURIComponent(e.id)}&k=${e.covers.includes('3x4') ? '3x4' : e.covers[0]}" alt="">` : ''}<div><b>${esc(e.nick)}</b><span><i></i>${e.dateOnly?'仅日期':`${pad(at.getHours())}:${pad(at.getMinutes())}`} · ${O.localDashboard?esc(PN[e.tasks[0].platform])+' · ':''}${label}${e.views > 1 ? ' · ' + fmt(e.views) : ''}</span></div></a>`; }).join('') : `<p class="cal-empty">${k > today ? '暂无排期' : '暂无入库记录'}</p>`}</div></div>`; }).join('')}</div></div>
   <div class="cal-lg"><span><i class="ok"></i>已发布</span><span><i class="sch"></i>已定时</span><span><i class="todo"></i>等你点发布</span><span><i class="plan"></i>计划中</span><span><i class="bad"></i>异常</span></div>`;
 }
 function vArchive() {
@@ -158,7 +172,7 @@ function vArchive() {
   return `<div class="h1">作品库</div><p class="lead">已保存 ${O.episodes.length} 篇作品，点开查看原文、平台链接与采集数据。</p>
   <form id="work-filter" class="work-filter"><label>搜索作品<input id="work-search" type="search" placeholder="输入标题关键词" value="${esc(libraryQuery)}"></label><label>平台<select id="work-platform"><option value="">全部平台</option>${(O.platforms?.map(p=>p.id)||PL).map(p=>`<option value="${p}" ${p===libraryPlatform?'selected':''}>${esc(PN[p])}</option>`).join('')}</select></label><button class="btn pri" type="submit">搜索</button><button class="btn" type="reset">重置</button></form>
   <div class="work-count note">${libraryQuery||libraryPlatform?`筛选结果 ${filtered.length} 篇`:`共 ${filtered.length} 篇`} · 第 ${libraryPage+1}/${pages} 页</div>
-  <div class="panel work-list">${list.length?list.map(e=>`<a class="work-row" href="#/ep/${encodeURIComponent(e.id)}">${e.covers.length?`<img src="/cover?id=${encodeURIComponent(e.id)}&k=${e.covers.includes('4x3')?'4x3':e.covers[0]}" alt="">`:''}<div class="work-title"><h3>${esc(e.name)}</h3><p>${e.publishedAt?when(e.publishedAt):'发布时间暂无'} · ${esc(e.tasks.map(t=>PN[t.platform]||t.platform).join('、'))}</p></div><div class="work-metrics"><b>${fmt(e.views)}</b><span>累计浏览</span></div><span class="work-open">查看 ›</span></a>`).join(''):'<p class="note work-empty">没有匹配的作品，可更换关键词或重置筛选。</p>'}</div>
+  <div class="panel work-list">${list.length?list.map(e=>`<a class="work-row" href="#/ep/${encodeURIComponent(e.id)}">${e.covers.length?`<img src="/cover?id=${encodeURIComponent(e.id)}&k=${e.covers.includes('4x3')?'4x3':e.covers[0]}" alt="">`:''}<div class="work-title"><h3>${esc(e.name)}</h3><p>${e.publishedAt?(e.receiptOnly?'回执 ':'')+when(e.publishedAt):'发布时间暂无'} · ${esc(e.tasks.map(t=>PN[t.platform]||t.platform).join('、'))}</p></div><div class="work-metrics"><b>${fmt(e.views)}</b><span>累计浏览</span></div><span class="work-open">查看 ›</span></a>`).join(''):'<p class="note work-empty">没有匹配的作品，可更换关键词或重置筛选。</p>'}</div>
   <div class="work-pagination"><button class="btn" data-library-page="${libraryPage-1}" ${libraryPage===0?'disabled':''}>上一页</button><span class="note">每页20篇</span><button class="btn" data-library-page="${libraryPage+1}" ${libraryPage+1===pages?'disabled':''}>下一页</button></div>`;
 }
 
@@ -195,6 +209,7 @@ async function vEpisode(id) {
       ? O.xAccounts?.find(a => a.id === O.xAccountId)
       : null;
   const episodeActions = ['x', 'xhs', 'wechat'].filter(platform => e.tasks.some(t => t.platform === platform)).map(platform => {
+    if (platform==='xhs' && O.localDashboard) return abtn({type:'collect',platform},'更新小红书分析');
     if (platform === 'x' && !xAccount) return '<span class="note">X 作品未匹配本机账户</span>';
     const name = platform === 'x' && xAccount.handle ? `X @${esc(xAccount.handle)}` : PN[platform];
     const scope = platform === 'x' ? { accountId: xAccount.id } : {};
@@ -207,8 +222,8 @@ async function vEpisode(id) {
   return `<a class="back" href="#/archive">‹ 返回作品库</a>
   <div class="panel ephero ${e.covers.length?'':'no-cover'}">${e.covers.length ? `<img src="/cover?id=${encodeURIComponent(e.id)}&k=${e.covers.includes('4x3') ? '4x3' : e.covers[0]}" alt="">` : ''}
     <div><div class="eyebrow">${episodeLabel(e)}</div><div class="h1" style="margin:6px 0">${esc(t1)}</div>${t2 ? `<p class="lead" style="margin:0 0 14px">${esc(t2)}</p>` : ''}
-      <div style="display:flex;gap:34px;flex-wrap:wrap;margin:6px 0 16px"><div><div class="lab" style="font-size:12px;color:var(--t3)">全平台播放</div><div class="val">${e.views > 1 ? fmt(e.views) : '–'}</div></div><div><div style="font-size:12px;color:var(--t3)">互动</div><div class="val">${e.views > 1 ? fmt(e.inter) : '–'}</div></div><div><div style="font-size:12px;color:var(--t3)">互动率</div><div class="val">${e.views > 1 ? pct(e.inter, e.views, 1) : '–'}</div></div><div><div style="font-size:12px;color:var(--t3)">已发布</div><div class="val">${e.tasks.filter(t => t.state === 'published').length}/${e.tasks.length}</div></div></div>
-      <dl class="kv"><dt>发布时间</dt><dd>${e.publishedAt || e.schedule ? publishedLabel(e,e.publishedAt || e.schedule) : e.episode == null ? '暂无' : '立即发布'}</dd>${e.durationSec ? `<dt>时长</dt><dd>${Math.floor(e.durationSec / 60)} 分 ${Math.round(e.durationSec % 60)} 秒</dd>` : ''}${e.campaign ? `<dt>链接标记</dt><dd>${esc(e.campaign)}</dd>` : ''}<dt>本地素材</dt><dd>${e.files.map(esc).join('、') || '未关联本地文件'}</dd></dl>
+      <div style="display:flex;gap:34px;flex-wrap:wrap;margin:6px 0 16px"><div><div class="lab" style="font-size:12px;color:var(--t3)">全平台播放</div><div class="val">${(O.localDashboard || e.views > 1) ? fmt(e.views) : '–'}</div></div><div><div style="font-size:12px;color:var(--t3)">互动</div><div class="val">${(O.localDashboard || e.views > 1) ? fmt(e.inter) : '–'}</div></div><div><div style="font-size:12px;color:var(--t3)">互动率</div><div class="val">${(O.localDashboard ? e.views>0 && e.inter!=null : e.views > 1) ? pct(e.inter, e.views, 1) : '–'}</div></div><div><div style="font-size:12px;color:var(--t3)">已发布</div><div class="val">${e.tasks.filter(t => t.state === 'published').length}/${e.tasks.length}</div></div></div>
+      <dl class="kv"><dt>${e.receiptOnly?'回执时间':'发布时间'}</dt><dd>${e.publishedAt || e.schedule ? publishedLabel(e,e.publishedAt || e.schedule) : e.episode == null ? '暂无' : '立即发布'}</dd>${e.durationSec ? `<dt>时长</dt><dd>${Math.floor(e.durationSec / 60)} 分 ${Math.round(e.durationSec % 60)} 秒</dd>` : ''}${e.campaign ? `<dt>链接标记</dt><dd>${esc(e.campaign)}</dd>` : ''}<dt>本地素材</dt><dd>${e.files.map(esc).join('、') || '未关联本地文件'}</dd></dl>
       <div class="btns" style="margin-top:16px"><a class="btn pri" href="#/prepare?episode=${encodeURIComponent(e.id)}">查看发布入口</a>${episodeActions}</div><p class="note">取链接优先匹配稳定平台 ID；无 ID 时按完整文字与发表日期唯一匹配，最多查看8轮可见列表；缺少公开链接不回写。</p></div></div>
   ${todo.length ? `${sec('待处理发布记录')}<div class="panel">${todo.map(t => `<div class="prow">${logo(t.platform)}<span>${esc(PN[t.platform] || t.name)} · ${esc(t.stateCn)} · ${esc(t.detail)}</span></div>`).join('')}</div>` : ''}
   ${sec('各平台')}
@@ -243,6 +258,16 @@ function vSystem() {
   ${xAccountCards(O, errorText)}
   <div class="grid g3 system-accounts">${platforms.filter(platform=>platform!=='x').map(platform=>{
     const s=O.health?.platforms?.[platform]||{},last=s.last,running=s.state==='running',summary=(O.accountSummaries||[]).find(a=>a.platform===platform),confirmedAt=s.identity?.confirmedAt;
+    if (platform==='xhs' && O.localDashboard) {
+      const d=O.localDashboard, updating=active?.platform==='xhs';
+      return `<section class="panel system-account" id="platform-xhs" data-system-platform="xhs">
+        <h3>${logo('xhs')} 小红书</h3><p class="system-account-name">${esc(d.account || '账号待核对')}</p>
+        <p class="note">${d.fetchedAt?'最近同步 '+when(d.fetchedAt)+' · 已发布 '+d.published+' 篇':'尚未同步分析数据'}</p>
+        <p class="note system-action-scope">使用小红书专用 Chrome，按需读取创作中心的笔记和粉丝数据。</p>
+        <div class="btns">${abtn({type:'collect',platform},updating?'正在更新…':'更新小红书分析','pri')}<a class="btn" href="/xhs-publishing">定时与回执</a></div>
+        ${d.error || d.last?.error?`<p role="alert" class="note">上次更新未完成 · ${esc(d.error || d.last.error)}</p>`:''}
+      </section>`;
+    }
     const native=O.platforms?.find(p=>p.id===platform)?.native,configured=s.account&&!s.account.startsWith('尚未配置'),loggedIn=(s.loginStatus?.state || (confirmedAt?'logged_in':'unknown'))==='logged_in';
     const remaining=last?.progress?.deadline?Math.max(0,Math.ceil((Date.parse(last.progress.deadline)-Date.now())/60000)):null;
     return `<section class="panel system-account" id="platform-${platform}" data-system-platform="${platform}"><h3>${logo(platform)} ${esc(PN[platform])}${platformLoginHTML(s)}</h3><p class="system-account-name">${esc(configured?s.account:'尚未绑定账号')}</p>${!configured?`<form data-platform-account="${platform}" class="platform-account-form"><label>预期公开昵称（可选，也可先登录自动识别）<input name="account" required maxlength="100" placeholder="仅填写昵称，不填密码"></label><button class="btn" type="submit">保存账号名称</button></form>`:''}<p class="note account-freshness">${esc(summary?.freshness?.label||'尚无采集数据')}</p><p class="note system-login-state">${confirmedAt?`最近确认登录：${esc(when(confirmedAt))}`:'尚未确认账号登录'}</p>${native?'<p class="note">原生方式更新已登记作品；首次使用可直接登录，成功后自动识别账号并加入常用；作品采集按下方登记链接执行。</p>':''}
@@ -274,7 +299,7 @@ async function render() {
   const focus=key==='system'?h.split('/')[2]:null;if(focus&&focusedPlatform!==focus){document.getElementById?.(focus==='platforms'?'all-platforms':'platform-'+focus)?.scrollIntoView({block:'start'});focusedPlatform=focus;}if(!focus)focusedPlatform='';
 }
 async function load() {
-  try { O = await api('/api/overview'); PL=visiblePlatforms(O); if (O.siteOn) { if (O.siteName) PN.zsz = O.siteName; if (O.siteLogo) LOGO.zsz = { img: '/site-logo' }; } F = {}; for (const r of O.followers) (F[r.platform] ||= {})[r.day] = r.total; await render(); if(busy()&&!timer)poll(); }
+  try { const first=!O; O = await api('/api/overview'); if(first && O.localDashboard)trafficDay='all'; PL=visiblePlatforms(O); if (O.siteOn) { if (O.siteName) PN.zsz = O.siteName; if (O.siteLogo) LOGO.zsz = { img: '/site-logo' }; } F = {}; for (const r of O.followers) (F[r.platform] ||= {})[r.day] = r.total; await render(); if(busy()&&!timer)poll(); }
   catch (e) { $('#app').innerHTML = `<div class="empty" role="alert" style="height:60vh">页面加载失败，请刷新重试（${esc(e.message)}）</div>`; console.error(e); }
 }
 function poll() { clearInterval(timer); timer = setInterval(async () => { await load(); if (!busy()) { clearInterval(timer); timer = null; } }, 4000); }

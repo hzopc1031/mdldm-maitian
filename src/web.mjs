@@ -8,6 +8,7 @@ import { accessEmail } from './access.mjs';
 import { initLogin, sessionOk, handleLogin } from './login.mjs';
 import { L1_PLATFORMS, L1_PORTS, planL1Action, launchL1, controlL1, redactL1 } from './l1-web.mjs';
 import { home } from './l1-config.mjs';
+import { dashboardEnabled, createDashboard, withReceipts, runDashboardMidnight } from './mac-dashboard.mjs';
 import { authPage, cleanTarget, isLoopback, localRequestAllowed } from './web-auth.mjs';
 import { createPrepService, BROWSER_BLOCK } from './publish-prep.mjs';
 import {createPostService} from './publish-posts.mjs';
@@ -62,13 +63,20 @@ const ageReview = createAgeReviewReader(db);
 const saveMeta=db.prepare('INSERT OR REPLACE INTO meta (key,value) VALUES (?,?)');
 const ageSamplingEnabled=()=>getMeta('l1:age:enabled')==='true';
 const l1Busy=()=>actions.some(a=>!a.done)||prepBusy()||comments.busy()||posts.busy();
+const dashboard = dashboardEnabled(config) && xhsPublishing.active ? createDashboard({
+  db,home,accounts:()=>listXAccounts(db,config),xhs:xhsPublishing,...await import('./l1-store.mjs'),
+  redact:message=>redactL1(message,[W.key,W.widgetToken]),
+}) : null;
+const collectionServices = {
+  getStatus:collectionStatus,
+  startCollection:action=>l1Busy()?null:startL1Action(action),
+};
 const collectionScheduler=createCollectionScheduler({
   db,readSchedule:()=>readCollectionSchedule({home}),
   errorMessage:error=>redactL1(error.message,[W.key,W.widgetToken]),
-  run:(now,onProgress)=>runMidnight({now,onProgress,services:{
-    getStatus:collectionStatus,
-    startCollection:action=>l1Busy()?null:startL1Action(action),
-  }}),
+  run:(now,onProgress)=>dashboard
+    ? runDashboardMidnight({now,onProgress,services:collectionServices,runMidnight,busy:l1Busy,startNotes:refreshNotes})
+    : runMidnight({now,onProgress,services:collectionServices}),
 });
 
 function collectionStatus(accountId){
@@ -117,8 +125,15 @@ export function episodeView(ep, full = false) {
       m: m && { day: m.day, views: m.views, likes: m.likes, comments: m.comments, favorites: m.favorites, shares: m.shares, extra: JSON.parse(m.extra || '{}') },
       ...(full ? { copy: { title: p.title || p.shortTitle || '', body: p.desc || p.body || p.text || p.description || '', tags: p.tags || p.topics || [], covers: p.covers || [] }, shot: !!episodeFile(ep, path.join('发布档案', `${t.platform}.jpg`)) } : {}) };
   });
+  if (dashboard && tasks.length===1 && ['x','xhs'].includes(tasks[0].platform)) {
+    const m = tasks[0].m;
+    if (m?.views == null) views = null;
+    if (!m || ['likes','comments','favorites','shares'].some(k=>m[k]==null)) inter = null;
+  }
   const out = { id: ep.id, episode: ep.episode, name: ep.name, short: short(ep.name), nick: nickOf(ep.name, pj), schedule: ep.schedule, createdAt: ep.created_at, dir: ep.dir,
-    publishedAt: pj.created_at || ep.schedule || null, observedAt: snap?.taken_at || null,
+    publishedAt: pj.created_at || ep.schedule || null,
+    observedAt: dashboard && pj.source==='local-publish-receipt' ? null : snap?.taken_at || null,
+    ...(dashboard && pj.source==='local-publish-receipt' ? {receiptOnly:true} : {}),
     dateOnly:['xhs-visible-dom','wechat-visible-dom'].includes(pj.source)&&!Object.values(platforms).some(item=>item?.dateAccuracy==='time'),
     campaign: (JSON.stringify(platforms).match(/utm_campaign=([\w-]+)/) || [])[1] || '', covers: Object.keys(pj.covers || {}).filter(k => episodeFile(ep, pj.covers[k])), durationSec: pj.durationSec || 0, tasks, views, inter };
   if (full) {
@@ -195,9 +210,13 @@ export function overviewData(xAccountId='default') {
   const scoped=xAccountConfig(config,xAccountId,db),selectedX=resolveXRecord(db,config,xAccountId);
   const visible=episodes().map(e=>{
     const row=episodeView(e),project=JSON.parse(getSnapshot(e.id)?.project||'{}');
+    if (dashboard && row.tasks.some(t=>t.platform==='xhs' && (t.state==='review_rejected' ||
+        (project.account && project.account!==dashboard.read().account)))) {
+      row.tasks=row.tasks.filter(t=>t.platform!=='xhs');
+    }
     const handle=row.tasks.find(t=>t.platform==='x')?.url?.match(/^https:\/\/(?:x|twitter)\.com\/([^/]+)\/status\//i)?.[1]||project.account;
     const owns=handle?handle.toLowerCase()===selectedX.handle?.toLowerCase():xAccountId==='default';
-    if(!owns){row.tasks=row.tasks.filter(t=>t.platform!=='x');row.views=row.tasks.reduce((n,t)=>n+(t.m?.views||0),0);row.inter=row.tasks.reduce((n,t)=>n+['likes','comments','favorites','shares'].reduce((m,k)=>m+(t.m?.[k]||0),0),0);}
+    if(!owns && (!dashboard || row.tasks.some(t=>t.platform==='x'))){row.tasks=row.tasks.filter(t=>t.platform!=='x');row.views=row.tasks.reduce((n,t)=>n+(t.m?.views||0),0);row.inter=row.tasks.reduce((n,t)=>n+['likes','comments','favorites','shares'].reduce((m,k)=>m+(t.m?.[k]||0),0),0);}
     return row;
   }).filter(e=>e.tasks.length);
   const visibleIds=new Set(visible.filter(e=>e.tasks.some(t=>t.platform==='x')).map(e=>e.id));
@@ -205,7 +224,10 @@ export function overviewData(xAccountId='default') {
   return {
     commentBusy:comments.busy(),xAccountId,xLocalAccounts:registeredXRoutes().filter(r=>r.handle).map(({key,label,handle})=>({key,label,handle})),xAccounts:listXAccounts(db,config).map(a=>({...a,status:l1Status(a.id).x,summary:a.handle?accountSummary(db,'x',a.handle):null})),
     platforms:PLATFORM_CATALOG.map(p=>({...p,selected:selectedPlatforms(db).includes(p.id)})),
-    accountSummaries: configuredSummaries(db, scoped, l1Account),
+    ...(dashboard ? {localDashboard:{...dashboard.read(),last:JSON.parse(getMeta('dashboard:xhs:last') || 'null')}} : {}),
+    accountSummaries: dashboard
+      ? configuredSummaries(db, scoped, (cfg,p)=>p==='xhs'?dashboard.read().account:l1Account(cfg,p)).map(s=>withReceipts(s,visible))
+      : configuredSummaries(db, scoped, l1Account),
     episodes: visible.sort((a, b) => at(b) - at(a) || a.id.localeCompare(b.id)),
     site: { days: db.prepare('SELECT * FROM site_daily ORDER BY day').all(), channels: db.prepare('SELECT * FROM site_channels ORDER BY revenue DESC').all(),
       campaigns: db.prepare('SELECT * FROM site_campaigns ORDER BY reg DESC').all(), campaignsOn: getMeta('siteCampaigns') === 'on' },
@@ -336,7 +358,11 @@ export async function handle(req, res) {
     return send(res, 200, widgetPage(widgetScript(req, 'maitian-loader.js')), 'text/html; charset=utf-8');
   }
   if (u.pathname === '/api/overview') {
-    const xId=u.searchParams.get('xAccount')||'default';try{xAccountConfig(config,xId,db);}catch(error){return send(res,400,{error:error.message});}
+    let xId=u.searchParams.get('xAccount')||'default';
+    if (dashboard && xId==='default' && !resolveXRecord(db,config,'default').handle) {
+      xId=xPublishAccounts()[0]?.id || listXAccounts(db,config).find(a=>a.handle)?.id || 'default';
+    }
+    try{xAccountConfig(config,xId,db);}catch(error){return send(res,400,{error:error.message});}
     return send(res, 200, { name: config.name || '麦田', siteOn: !!SITE, siteName: SITE ? SITE.name : '', siteLogo: !!(SITE && config.site.logo), board: config.board && config.board.url, driver: config.driver,
       ...overviewData(xId), actions: actions.slice(-8).reverse(),
       health: { mode: 'l1', daemon: false, schedule:collectionScheduler.status(), ageSampling:{enabled:ageSamplingEnabled(),platforms:agePlatforms,last:JSON.parse(getMeta('l1:age:last')||'null')}, platforms: l1Status(xId) }, publishPrep: prep.publicCapabilities(), now: new Date().toISOString() });
@@ -618,12 +644,31 @@ export async function handle(req, res) {
       }
       if (['doctor', 'sync'].includes(a.type) && config.l1?.[a.platform]?.browserExecution === false) return send(res, 409, { error: BROWSER_BLOCK });
       if (l1Busy()) return send(res, 409, { error: '上一个 L1 操作还在跑，等它结束' });
+      if (dashboard && a.type==='collect' && a.platform==='xhs' && !a.date) {
+        void refreshNotes().catch(e=>console.error(redactL1(e.message,[W.key,W.widgetToken])));
+        return send(res,200,{ok:true});
+      }
       const rec = startL1Action(a);
       send(res, rec.done && !rec.ok ? 500 : 200, { ok: !rec.done || rec.ok, ...(rec.error ? { error: rec.error } : {}) });
     });
     return;
   }
   send(res, 404, { error: 'not found' });
+}
+async function refreshNotes() {
+  const record = {type:'collect',platform:'xhs',label:'更新小红书分析',startedAt:new Date().toISOString(),done:false};
+  actions.push(record);
+  try {
+    record.collection = await dashboard.refresh();
+    record.ok = true;
+  } catch (error) {
+    record.ok = false;
+    record.error = redactL1(error.message,[W.key,W.widgetToken]);
+  }
+  record.done = true;
+  record.endedAt = new Date().toISOString();
+  saveMeta.run('dashboard:xhs:last',JSON.stringify(record));
+  return record;
 }
 function startL1Action(action){
   const {platform}=action, xId=action.accountId||'default', key=xActionKey(action);
@@ -650,6 +695,15 @@ export function startWeb() {
   initLogin(ROOT);
   srv.listen(W.port || 8787, '127.0.0.1', () => {
     console.log(`麦田网页：http://127.0.0.1:${srv.address().port}/`);
+    if (dashboard) {
+      const update = () => {
+        try { dashboard.sync(); }
+        catch { console.error('本机看板同步失败',dashboard.read().error); }
+      };
+      update();
+      const timer = setInterval(update,5000).unref();
+      srv.once('close',()=>clearInterval(timer));
+    }
     const tickCollection=()=>void collectionScheduler.tick().catch(error=>console.error('零点采集：'+redactL1(error.message,[W.key,W.widgetToken])));
     collectionScheduler.recover();
     tickCollection();

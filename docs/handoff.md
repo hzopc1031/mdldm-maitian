@@ -592,3 +592,7 @@ Liu于2026-11-23明确：“我可能因为额度问题，会和别的ai共同�
 ## 必读顺序
 
 1. 本文件 → 2. `repo/docs/publish-api.md` → 3. `repo/docs/ai-publish-prompt.md` → 4. `repo/docs/publishing-status-20261123.md` → 5. `repo/docs/issue-register.md` 顶部。
+
+## 2026-12-13 Mac 18787 工作台数据接入
+
+Codex 在 codex/mac-dashboard-18787 开发本机统计、日历、评论默认账号和零点采集。范围限定 Mac 18787，保持 Windows 的通用入口、发布授权和定时配置。详见[验收记录](../../evidence/mac-dashboard-20261213/执行记录.md)。数据库副本已验证 236 条 X 回执、71 篇已发布笔记及 4 篇审核未通过。正式页面和采集待复查。
