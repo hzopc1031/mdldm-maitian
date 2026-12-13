@@ -603,4 +603,6 @@ Codex 在 codex/mac-dashboard-18787 开发本机统计、日历、评论默认�
 
 ## 2026-12-13 X 新编辑器等待和草稿恢复
 
-Codex 在 codex/x-draft-recovery-18787 调整 X 打开编辑器的等待与同一准备记录的草稿恢复条件。涉及 x-draft-editor、publish-prep 和 /api/prep/posts 的入参校验。原发布授权、已保存或疑似提交的锁继续保留。待隔离验证及本机验收，见[本机证据](../../evidence/x-draft-recovery-20261213/执行记录.md)。
+Codex 在 codex/x-draft-recovery-18787 调整 X 打开编辑器的等待与同一准备记录的草稿恢复条件。涉及 x-draft-editor、publish-prep 和 /api/prep/posts 的入参校验。原发布授权、已保存或疑似提交的锁继续保留。见[本机证据](../../evidence/x-draft-recovery-20261213/执行记录.md)。
+
+北京时间 12:04，`8e213eb` 在 Mac 18787 生效，PID 26455 → 49342，8787 保持停用。备份 `data/l1-local-accounts/backups/hub-before-x-draft-1797134664187.db`，27 张表及配置内容一致。10 组离线测试通过，临时副本模拟编辑器的原稿 HTTP 恢复通过。正式接口只做不存在稿件的参数验证及真实记录只读回查，没有重试、存草稿或发布。真实草稿仍保留首次失败，是否沿原稿执行等待用户指令。
