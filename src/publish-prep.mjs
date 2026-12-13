@@ -21,10 +21,14 @@ import {accountId,xAccountConfig} from './x-accounts.mjs';
 import {normalizeXQuoteUrl} from './x-quote.mjs';
 
 export const BROWSER_BLOCK = '此平台的专用浏览器操作已由本地配置停用；不会改用其它账号、profile 或旧发布引擎。';
-function xFailureBeforeSubmit(folder, operation, finishedAt, error, allowUnverifiedEditor = false) {
+function xFailureBeforeSubmit(folder, operation, finishedAt, error, manualRetry = false) {
   let stage;
-  if (error === 'CDP 超时：Runtime.evaluate') stage = 'fill-text';
-  else if (allowUnverifiedEditor && error === '未核实 X 登录身份或唯一编辑框') stage = 'open-new-editor';
+  // Draft recovery is explicit and stage-based. Never infer it from a timeout alone.
+  if (operation.kind === 'draft') {
+    if (!manualRetry) return null;
+    stage = 'open-new-editor';
+  } else if (error === 'CDP 超时：Runtime.evaluate') stage = 'fill-text';
+  else if (manualRetry && error === '未核实 X 登录身份或唯一编辑框') stage = 'open-new-editor';
   else return null;
   const started = Date.parse(operation.startedAt);
   const finished = Date.parse(finishedAt);
@@ -38,6 +42,8 @@ function xFailureBeforeSubmit(folder, operation, finishedAt, error, allowUnverif
     if (editor.stage !== stage || editor.submitted !== false || editor.publishStartedAt ||
         editor.publishUrl || editor.after || !Number.isFinite(opened) ||
         opened < started || written < opened || written > finished) return null;
+    if (operation.kind === 'draft' && (editor.draftSaveIntentAt || editor.draftSaveClickConfirmed || editor.draftSaveClickError ||
+        editor.draftSaved || editor.submissionIntentAt || editor.mayHaveSent)) return null;
     if (stage === 'fill-text' && (editor.before !== path.join(folder, 'x-editor-before.png') ||
         !fs.existsSync(editor.before))) return null;
     if (stage === 'open-new-editor' && (editor.before || !Number.isInteger(editor.pid) || editor.pid <= 0 ||
@@ -299,17 +305,20 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
     let preSubmitProof;
     if (retryFailedAt !== undefined) {
       const previous = r.operations?.[0];
-      if (kind !== 'publish' || !scoped._xAccountRoute || r.state !== 'unknown' ||
-          r.operations?.length !== 1 || previous.kind !== 'publish' ||
+      const draft = kind === 'draft';
+      const denial = draft ? '仅可恢复有证据确认未提交且未开始填写的首次 X 草稿' : '仅可恢复有证据确认未提交的首次 X 发布';
+      if (!['draft','publish'].includes(kind) || !scoped._xAccountRoute || r.state !== 'unknown' ||
+          r.operations?.length !== 1 || previous?.kind !== kind ||
           previous.state !== 'unknown' || previous.finishedAt !== retryFailedAt ||
           r.finishedAt !== retryFailedAt || r.url || r.evidence) {
-        throw new Error('仅可恢复有证据确认未提交的首次 X 发布');
+        throw new Error(denial);
       }
-      const earlyExit = r.error === '本次 Chrome 进程提前退出；拒绝复用其他浏览器' &&
+      const earlyExit = kind === 'publish' && r.error === '本次 Chrome 进程提前退出；拒绝复用其他浏览器' &&
         !fs.existsSync(path.join(folder, 'x-editor.json'));
-      preSubmitProof = previous.error === r.error && xFailureBeforeSubmit(folder, previous, retryFailedAt, r.error, true);
+      preSubmitProof = (draft || previous.error === r.error) &&
+        xFailureBeforeSubmit(folder, previous, retryFailedAt, r.error, true);
       if (!earlyExit && !preSubmitProof) {
-        throw new Error('仅可恢复有证据确认未提交的首次 X 发布');
+        throw new Error(denial);
       }
     } else {
       if (r.state === 'awaiting_user'||r.state === 'draft_saved'||r.state === 'published') return r;

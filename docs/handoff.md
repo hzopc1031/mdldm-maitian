@@ -600,3 +600,7 @@ Codex 在 codex/mac-dashboard-18787 开发本机统计、日历、评论默认�
 北京时间 10:12 在本机集成分支快进部署 `74c0d80`，18787 从 17408 切换至 26455。备份 `data/l1-local-accounts/backups/hub-before-dashboard-1797127944446.db` 及同名附加 `.config.json` 的本机配置。原业务表核验无损，8787 及其 Chrome 保持运行。仅本机开启 `web.localDashboard` 及 v3 workbench 零点调度。原发布、评论和浏览器登录契约不变。详见[数据范围与维护](mac-dashboard.md)。
 
 10:18 补采 12 月 12 日完成。三组 X 和小红书成功，去重后 242 篇 X、71 篇已发布笔记。正式页面验证主账号可见 186 篇，三个账号评论独立。X 昨日 13 篇中 12 篇有浏览数，历史无观测和缺项继续显示暂无。公众号未配置，未主动登录。后续按工作台回执核对下一个实际零点触发和跨日增量。Windows 验证仅模拟平台分支。见[验收台账](acceptance-matrix-20261128.md)。
+
+## 2026-12-13 X 新编辑器等待和草稿恢复
+
+Codex 在 codex/x-draft-recovery-18787 调整 X 打开编辑器的等待与同一准备记录的草稿恢复条件。涉及 x-draft-editor、publish-prep 和 /api/prep/posts 的入参校验。原发布授权、已保存或疑似提交的锁继续保留。待隔离验证及本机验收，见[本机证据](../../evidence/x-draft-recovery-20261213/执行记录.md)。

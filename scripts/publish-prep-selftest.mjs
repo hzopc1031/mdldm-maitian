@@ -125,7 +125,7 @@ try {
   const profile = path.join(folder,'agent-publish','x','chrome-profile');
   const configX = { xHandle:'Example', publishPrep:{x:{browserExecution:true,browserProfile:profile}} };
   const xCalls = [];
-  function fakeBrowser({ oldCompose = false, restoredDraft = false, wrongAccount = false, inlineEditorBehindDialog = false } = {}) {
+  function fakeBrowser({ missingIdentity = 0, oldCompose = false, restoredDraft = false, wrongAccount = false, inlineEditorBehindDialog = false } = {}) {
     const old = { type:'page', targetId:'protected', url:oldCompose ? 'https://x.com/compose/post' : 'https://x.com/home' };
     const editor = { type:'page', targetId:'new-editor', url:'https://x.com/compose/post' };
     let opened = false, typed = false, attached = false;
@@ -168,7 +168,10 @@ try {
         }
         assert.equal(session,'new-editor-session');
         if (method === 'Runtime.evaluate') {
-          if (params.expression.includes('function visibleXIdentity(')) return {result:{value:{url:editor.url,handle:wrongAccount?'@Wrong':'@Example'}}};
+          if (params.expression.includes('function visibleXIdentity(')) {
+            if (missingIdentity-- > 0) return {result:{value:{url:editor.url}}};
+            return {result:{value:{url:editor.url,handle:wrongAccount?'@Wrong':'@Example'}}};
+          }
           if (inlineEditorBehindDialog) {
             const value = runInNewContext(params.expression, { document, location:{href:editor.url}, getComputedStyle:() => ({visibility:'visible'}), scrollX:0, scrollY:0, innerWidth:400, innerHeight:300 });
             return {result:params.returnByValue ? {value} : {objectId:value === fileInput ? 'file-input' : undefined}};
@@ -213,6 +216,17 @@ try {
     if (guard.oldCompose) assert.ok(!newCalls.includes('Target.createTarget'));
   }
   assert.throws(()=>normalizePrep({platform:'x',content:'x',images:Array(5).fill(image)}));
+  // Simulate a cold profile without sleeping for half a minute in the test suite.
+  for (const missingIdentity of [100,120]) {
+    let waited=0;
+    const before=xCalls.length;
+    const run=fillXEditor({account:'Example',profile,job:xJob,folder},()=>fakeBrowser({missingIdentity}),
+      {waitHuman:async()=>{},editorWait:async ms=>{assert.equal(ms,250);waited+=ms;}});
+    if (missingIdentity===100) assert.equal((await run).editorFilled,true);
+    else await assert.rejects(run,/未核实 X 登录身份或唯一编辑框/);
+    assert.equal(waited,missingIdentity*250);
+    assert.equal(xCalls.slice(before).includes('Input.insertText'),missingIdentity===100);
+  }
   const sourceUrl='https://x.com/source/status/12345';
   const quotePrep=normalizePrep({platform:'x',content:'正文两张图',images:[image,image],quoteUrl:sourceUrl});
   assert.equal(quotePrep.job.content,'正文两张图');

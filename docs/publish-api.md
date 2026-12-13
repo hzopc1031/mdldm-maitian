@@ -175,7 +175,11 @@ request.json 的建稿例子（`column`、`scheduledAt`、`actor` 三项必填�
 
 ### X 首次发布的单次恢复
 
-已有首次失败记录时，先核对实际原帖。Chrome 在进入编辑器前退出、`Runtime.evaluate` 超时时当次编辑器记录仍处于 `fill-text`，以及身份或唯一编辑框核验失败且当次编辑器记录仍处于 `open-new-editor`，均可凭未提交证据沿原稿恢复。请求传入 `type:fill`、`platform:x`、`mode:publish`、原账户、原稿 ID 和 `retryFailedAt`。该时间必须是首次失败的 `finishedAt`。成功接受请求后会在同一准备记录追加第二次操作。身份或唯一编辑框未核实的场景由用户明确授权后手动触发。
+X 打开新编辑器时，账号和唯一编辑框的核对最多轮询 120 次，间隔 250 毫秒。账号明确不符仍立即停止，后续正文和附件检查保持原等待时间。
+
+首次存 X 草稿失败且结果为 `unknown` 时，可对 `/api/prep/posts` 显式请求一次 `type:fill`、`platform:x`、`mode:draft`，使用原稿 ID、原账户、调用方身份和 `retryFailedAt`（首次失败的 `finishedAt` 原值）。本次操作的 `x-editor.json` 必须证明停在 `open-new-editor`、`submitted: false`，没有开始填写、保存或提交的迹象。工作台沿同一准备记录追加一次操作，不会自动重试或切换成发布。草稿保存结果不明时，仍应先核对草稿箱。
+
+已有首次发布失败记录时，先核对实际原帖。Chrome 在进入编辑器前退出、`Runtime.evaluate` 超时时当次编辑器记录仍处于 `fill-text`，以及身份或唯一编辑框核验失败且当次编辑器记录仍处于 `open-new-editor`，均可凭未提交证据沿原稿恢复。请求传入 `type:fill`、`platform:x`、`mode:publish`、原账户、原稿 ID 和 `retryFailedAt`。该时间必须是首次失败的 `finishedAt`。成功接受请求后会在同一准备记录追加第二次操作。身份或唯一编辑框未核实的场景由用户明确授权后手动触发。
 
 新发帖在首次填写超时且有本次执行的未提交证据时，工作台等原专用 Chrome 释放后自行恢复一次。进入发布阶段、证据缺失或已有第二次操作时，结果仍未知就沿原记录只读核验。调用方以公开原帖为准。
 

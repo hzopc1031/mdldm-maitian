@@ -94,7 +94,7 @@ try{
   }));
   fs.utimesSync(file, at, at);
  }
- const prep=createPrepService({db,home:folder,root:folder,config,canUseXAccount:id=>[a.id,b.id].includes(id),runX:async input=>{
+ const prep=createPrepService({db,home:folder,root:folder,config,canUseXAccount:id=>[a.id,b.id].includes(id),runX:async (input,_connect,options)=>{
   calls.push(input);
   if (closedBeforeEditor) throw new Error('本次 Chrome 进程提前退出；拒绝复用其他浏览器');
   if (composerUnverified) {
@@ -105,6 +105,10 @@ try{
    const stage = timeoutStages.shift();
    if (stage) writeEditorEvidence(input.folder, stage);
    throw new Error(timeout);
+  }
+  if (options.saveDraft) {
+   assert.equal(options.publish,false);
+   return {submitted:false,editorFilled:true,draftSaved:true,imageCount:input.job.images.length};
   }
   return {submitted:true,url:`https://x.com/${wrongReceipt?'OtherUser':input.account}/status/${calls.length+1000}`};
  }});
@@ -193,6 +197,59 @@ try{
  assert.equal(resumed.operations[1].retryFailedAt, unavailable.finishedAt);
  assert.equal(calls.length, beforeComposer + 2);
  assert.throws(()=>prep.start(unopened.id,'publish',undefined,undefined,a.id,unavailable.finishedAt),/确认未提交/);
+ const draft=prep.create({platform:'x',content:'草稿只允许在打开编辑器前失败后恢复一次',accountId:a.id});
+ const draftCalls=calls.length;
+ composerUnverified=true;
+ prep.start(draft.id,'draft',undefined,undefined,a.id);await nextTurn();
+ composerUnverified=false;
+ const draftFailure=prep.get(draft.id);
+ assert.equal(draftFailure.state,'unknown');
+ assert.equal(calls.length,draftCalls+1);
+ const retryDraft=(at=draftFailure.finishedAt)=>prep.start(draft.id,'draft',undefined,undefined,a.id,at);
+ const draftDir=path.dirname(prep.jobFile(draft.id));
+ const evidenceFile=path.join(draftDir,'x-editor.json');
+ const evidence=JSON.parse(fs.readFileSync(evidenceFile));
+ const draftOpened=new Date(evidence.at);
+ assert.throws(()=>prep.start(draft.id,'publish',undefined,undefined,a.id,draftFailure.finishedAt),/确认未提交/);
+ assert.throws(()=>prep.start(draft.id,'draft',undefined,undefined,b.id,draftFailure.finishedAt),/目标不一致/);
+ assert.throws(()=>retryDraft('2020-01-01T00:00:00.000Z'),/确认未提交/);
+ assert.throws(()=>prep.start(draft.id,'draft',undefined,undefined,a.id),/禁止直接重跑/);
+ fs.unlinkSync(evidenceFile);
+ assert.throws(()=>retryDraft(),/确认未提交/);
+ for(const patch of [{stage:'fill-text'},{stage:'save-draft'},{stage:'verify-saved-draft'},
+     {submitted:true},{submitted:null},{submitted:undefined},{draftSaveIntentAt:evidence.at},
+     {submissionIntentAt:evidence.at},{before:'unexpected'},{at:new Date(+draftOpened-60000).toISOString()}]){
+  fs.writeFileSync(evidenceFile,JSON.stringify({...evidence,...patch}));
+  fs.utimesSync(evidenceFile,draftOpened,draftOpened);
+  assert.throws(()=>retryDraft(),/确认未提交/);
+ }
+ assert.equal(calls.length,draftCalls+1);
+ writeEditorEvidence(draftDir,'open-new-editor',draftOpened);
+ assert.equal(retryDraft().state,'running');await nextTurn();
+ const savedDraft=prep.get(draft.id);
+ assert.equal(savedDraft.state,'draft_saved');
+ assert.equal(savedDraft.evidence.submitted,false);
+ assert.equal(savedDraft.operations[0].preSubmitFailure.stage,'open-new-editor');
+ assert.equal(savedDraft.operations[1].retryFailedAt,draftFailure.finishedAt);
+ assert.deepEqual(calls.at(-1),calls.at(-2));
+ assert.throws(()=>retryDraft(),/确认未提交/);
+ const exited=prep.create({platform:'x',content:'草稿启动前退出无证据',accountId:a.id});
+ closedBeforeEditor=true;
+ prep.start(exited.id,'draft',undefined,undefined,a.id);await nextTurn();
+ closedBeforeEditor=false;
+ assert.throws(()=>prep.start(exited.id,'draft',undefined,undefined,a.id,prep.get(exited.id).finishedAt),/确认未提交/);
+ const twice=prep.create({platform:'x',content:'草稿两次失败后保持锁定',accountId:a.id});
+ timeoutStages=['open-new-editor','open-new-editor'];
+ prep.start(twice.id,'draft',undefined,undefined,a.id);await nextTurn();
+ assert.equal(prep.get(twice.id).operations.length,1);
+ prep.start(twice.id,'draft',undefined,undefined,a.id,prep.get(twice.id).finishedAt);await nextTurn();
+ assert.equal(prep.get(twice.id).state,'unknown');
+ assert.equal(prep.get(twice.id).operations.length,2);
+ assert.throws(()=>prep.start(twice.id,'draft',undefined,undefined,a.id,prep.get(twice.id).finishedAt),/确认未提交/);
+ const body={type:'fill',id:'not-a-post',platform:'x',mode:'draft',accountId:a.id,retryFailedAt:draftFailure.finishedAt};
+ for (const patch of [{platform:'xhs'},{mode:'execute'},{type:'create'},{retryFailedAt:'bad'}])
+  assert.equal((await request('/api/prep/posts',{...body,...patch})).data.code,'INVALID_INPUT');
+ assert.equal((await request('/api/prep/posts',body)).data.code,'NOT_FOUND');
  const proof={ok:true,platform:'x',account:'TravelDemo',url:'https://x.com/TravelDemo/status/777',checkedAt:captured};assert.throws(()=>writePreparationLink(db,pa.id,proof),/账户不一致/);
  const posts=createPostService({db,home:folder,config,prep,canUseXAccount:id=>[a.id,b.id].includes(id)}),actor={runtime:'codex',sessionId:'offline-only'};
  const post=posts.create({content:'平台原稿账户路由'},actor,{accountId:b.id,column:'AI实战详解',scheduledAt:new Date(Date.now()+36e5).toISOString()});

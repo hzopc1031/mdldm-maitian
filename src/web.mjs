@@ -509,9 +509,9 @@ export async function handle(req, res) {
         if(['publish','submit'].includes(a.type))return send(res,403,{code:'PUBLISH_DISABLED',error:'Liu要求最后一步由本人操作；接口只填写，不发布'});
         if(actions.some(a=>!a.done)||prepBusy()||comments.busy()||posts.busy())return send(res,409,{code:'BUSY',error:'另一个操作正在运行，请先查状态'});
         if(a.accountId!==undefined&&!['create','fill','select-x-account'].includes(a.type))throw Object.assign(Error('X账户只能在建稿、选择账号或执行时指定'),{code:'INVALID_INPUT'});
-        if(a.retryFailedAt!==undefined&&(a.type!=='fill'||a.platform!=='x'||a.mode!=='publish'||
+        if(a.retryFailedAt!==undefined&&(a.type!=='fill'||a.platform!=='x'||!['draft','publish'].includes(a.mode)||
             typeof a.retryFailedAt!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(a.retryFailedAt))) {
-          throw Object.assign(Error('X 恢复发布需要首次失败的 UTC 完成时间'),{code:'INVALID_INPUT'});
+          throw Object.assign(Error('X 恢复草稿或发布需要首次失败的 UTC 完成时间'),{code:'INVALID_INPUT'});
         }
         if(a.type==='columns')return send(res,200,reclassifyColumns(db,a.assignments,a.actor));
         if(a.type==='create')return send(res,200,{ok:true,post:posts.create(a.input,a.actor,{column:a.column,scheduledAt:a.scheduledAt,note:a.note,accountId:a.accountId})});

@@ -314,7 +314,7 @@ export async function verifySavedXDraft(browser,{account,text,imageCount,folder,
 }
 
 // 仅回收本次创建的编辑页和核验页，保留明确交由用户处理的页面。
-export async function fillXEditor({ account, profile, port:browserPort=9336, job, folder }, connect = connectDedicatedBrowser, { saveDraft = false, publish = false, waitHuman=humanDelay,publicationWait=ms=>delay(ms),publicationNow=()=>Date.now(),publicationRounds=40 } = {}) {
+export async function fillXEditor({ account, profile, port:browserPort=9336, job, folder }, connect = connectDedicatedBrowser, { saveDraft = false, publish = false, waitHuman=humanDelay,editorWait=delay,publicationWait=ms=>delay(ms),publicationNow=()=>Date.now(),publicationRounds=40 } = {}) {
   const quoteUrl = normalizeXQuoteUrl(job.quoteUrl);
   if (!/^[A-Za-z0-9_]{1,15}$/.test(account) || !isDedicatedXProfile(profile,browserPort) || browserPort!==9336&&connect===connectDedicatedBrowser || job.submit !== false ||
       !job.content.trim() || job.content.length > 25000 || job.images.length > 4) {
@@ -361,11 +361,12 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
     };
     let expectedQuote;
     const view = (action, byValue) => evaluate(editorView, [editorSelector, fileSelector, action, text, job.images.length, expectedQuote], byValue);
-    const waitFor = async (check, message) => {
-      for (let i = 0; i < 40; i++) {
+    // A cold dedicated Chrome can take longer to render the account and composer.
+    const waitFor = async (check, message, timeoutMs = 10_000) => {
+      for (let elapsed = 0; elapsed < timeoutMs; elapsed += 250) {
         const value = await check();
         if (value) return value;
-        await delay(250);
+        await editorWait(250);
       }
       throw new Error(message);
     };
@@ -381,7 +382,7 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
         '未核实 X 登录身份、被引用原帖或转贴按钮');
       await waitFor(async () => (await identity(quoteUrl)) && await evaluate(chooseXQuote,[quoteUrl]), '未找到 X 原生引用菜单');
     }
-    const before = await waitFor(async () => (await identity()) && await view(), '未核实 X 登录身份或唯一编辑框');
+    const before = await waitFor(async () => (await identity()) && await view(), '未核实 X 登录身份或唯一编辑框', 30_000);
     if (!before.empty) throw new Error('新 X 编辑框已有内容或附件，请本人核对，停止填写');
     const shot = async (name, clip) => {
       if (!(clip.width > 0 && clip.height > 0)) throw new Error('X 编辑器不在可见区域');
