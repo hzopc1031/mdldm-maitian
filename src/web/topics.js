@@ -135,18 +135,24 @@ export function mountTopics(root,initial,episodes,{esc,toast}) {
     find('#xt-next').textContent=s.running?'正在采样…':s.blocked||s.reason||
       (next?'下次 '+stamp(next.at)+' '+sourceNames[next.source]+(last&&last.result!=='ok'?' · 上次'+(last.result==='skip'?'跳过':'失败'):''):'');
     if(s.blocked){box.textContent=s.blocked;return;}
-    const interval=s.interval===2?'单数小时':'每小时';
     const action=s.enabled?'暂停自动采集':s.listUrl?'恢复自动采集':'开启自动采集';
     const allowed=s.enabled||(!s.running&&listUrl&&query);
     box.innerHTML=`<div class="xt-plan-head"><strong>自动采集与复扫</strong><small>北京时间 · 每天 07:17–23:43 · 仅 @${esc(data.handle)}</small>
       <label>频率 <select id="xt-interval" ${s.enabled?'disabled':''}><option value="1">每小时</option><option value="2" ${s.interval===2?'selected':''}>每两小时</option></select></label>
       <button data-do="schedule" ${allowed?'':'disabled'}>${action}</button></div>
-      <div class="xt-plan-cols"><div><b>采集 · ${interval}的第 17 分钟 · 最多 20 帖</b><p>07 时起轮换列表、热门搜索、列表、最新搜索。</p>
+      <div class="xt-plan-cols"><div><b>采集 · <span data-cadence></span> 17 分 · 最多 20 帖</b><p>07 时起轮换列表、热门搜索、列表、最新搜索。</p>
       <small>${listUrl?'列表 '+esc(listUrl.split('/').at(-1)):'请先手动采集一个列表'} · ${query?esc(query):'请先手动采集关键词'}</small></div>
-      <div><b>复扫 · ${interval}的第 43 分钟 · 最多 6 帖</b><p>近 48 小时的代表帖，距上次读取至少 75 分钟。优先已选和待测增速的话题。</p>
+      <div><b>复扫 · <span data-cadence></span> 43 分 · 最多 6 帖</b><p>近 48 小时的代表帖，距上次读取至少 75 分钟。优先已选和待测增速的话题。</p>
       <small>遇到发布、评论或浏览器占用跳过本轮。不会写入发布队列。</small></div></div>
       <div class="xt-plan-next">${s.reason?esc(s.reason)+' · ':''}${s.enabled?'接下来　'+s.next.map(n=>stamp(n.at)+' '+sourceNames[n.source]).join('　'):'启动后由 18787 执行，关闭网页不影响运行。'}${s.running?'　进行中的一轮会正常结束。':s.enabled?'　暂停后可调整频率。':''}</div>
       ${s.events.map(r=>`<div class="xt-plan-event"><span>${stamp(r.at)}</span><b>${sourceNames[r.source]}</b><span>${r.result==='ok'?'新增 '+r.added+' · 更新 '+r.updated+(r.missed?' · 未读到 '+r.missed:''):(r.result==='skip'?'跳过':'失败')+' · '+esc(r.message)}</span></div>`).join('')}`;
+    const frequency=find('#xt-interval');
+    const preview=()=>{
+      for(const span of box.querySelectorAll('[data-cadence]'))
+        span.textContent=frequency.value==='2'?'每两小时（单数小时）':'每小时';
+    };
+    frequency.onchange=preview;
+    preview();
   }
   function info(){
     scheduleInfo();
