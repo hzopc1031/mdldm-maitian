@@ -151,8 +151,13 @@ export function mountTopics(root,initial,episodes,{esc,toast}) {
   function render(){
     selectRows();
     const visible=rows.slice(page*size,(page+1)*size);
+    const previousId=current?.id;
     current=visible.find(t=>t.id===active)||visible[0];
     active=current?.id;
+    if (active!==previousId) {
+      expanded=false;
+      find('.xt-detail').scrollTop=0;
+    }
     const peak=Math.max(1,...rows.map(t=>t.heat));
     const item=(t,k)=>{
       const p=t.p;
@@ -208,7 +213,7 @@ export function mountTopics(root,initial,episodes,{esc,toast}) {
       <select id="xt-merge" aria-label="另一个候选话题"><option value="">选择要并入的未分配话题</option>${merge.map(a=>`<option value="${a.id}">${esc(headline(a.posts[0]))}</option>`).join('')}</select>
       <button data-do="merge">并入本题</button></details>`;
   }
-function edits() {
+  function edits() {
     return {title:find('#xt-title')?.value||'',note:find('#xt-note')?.value||''};
   }
   function dirty() {
