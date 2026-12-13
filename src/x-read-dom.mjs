@@ -1,5 +1,5 @@
 // Serialized into an owned X tab. All content comes from rendered elements.
-export function xReadView(account, homeTab) {
+export function xReadView(account, homeTab, topicCards = false) {
   const visible = e => !!e && e.getClientRects().length > 0 &&
     getComputedStyle(e).visibility === 'visible' && !e.closest('[aria-hidden="true"]');
   const text = e => e?.innerText?.trim() ?? '';
@@ -66,6 +66,16 @@ export function xReadView(account, homeTab) {
     if (!profileLinks.length) return [];
     const name = profileLinks.map(text).find(value => value && !value.startsWith('@')) ?? null;
     const content = find('[data-testid="tweetText"]');
+    // Long posts live inside a nested article. Never take a quoted author's text.
+    const longform = topicCards && !content && [...article.querySelectorAll('article[data-testid="twitterArticleReadView"]')]
+      .find(el => visible(el) && el.closest('article[data-testid="tweet"]') === article &&
+        !el.closest('[data-testid="quoteTweet"],div[role="link"]'));
+    const part = testId => {
+      const node = longform && longform.querySelector('[data-testid="' + testId + '"]');
+      return node && visible(node) && node.closest('article') === longform ? text(node) : '';
+    };
+    const articleTitle = part('twitter-article-title');
+    const excerpt = articleTitle && part('twitterArticleRichTextView');
     const context = text(find('[data-testid="socialContext"]'));
     const candidates = [...article.querySelectorAll('[data-testid="replyingTo"],span')].filter(e =>
       owned(e, article) && !e.closest('[data-testid="tweetText"]'));
@@ -88,12 +98,14 @@ export function xReadView(account, homeTab) {
       /^(?:Ad|Promoted|广告|推广)$/i.test(context);
     const language = content?.getAttribute('lang') ?? null;
     return [{ url: 'https://x.com/' + handle + '/status/' + id, id, authorHandle: handle, authorName: name,
-      isBlueVerified: blue(header), createdAt: time.getAttribute('datetime'), content: text(content), language,
+      isBlueVerified: blue(header), createdAt: time.getAttribute('datetime'), content: articleTitle ?
+        [articleTitle, excerpt.slice(0,1200)].filter(Boolean).join('\n') : text(content), language,
+      ...(articleTitle ? {articleTitle} : {}),
       hasMedia: Boolean(find('[data-testid="tweetPhoto"],[data-testid="videoPlayer"],[data-testid="audioSpace"]')),
       isRetweet: /(?:reposted|retweeted|转推|转帖|转发了|リポスト)/i.test(context), isReply, ad,
       controls, group, cell: cellOrder.get(cell) ?? null,
       conversation: /(?:Conversation|对话|会话)/i.test(timeline?.getAttribute('aria-label') ?? ''),
-      isTruncated: Boolean(find('[data-testid="tweet-text-show-more-link"]')) }];
+      isTruncated: !!articleTitle || Boolean(find('[data-testid="tweet-text-show-more-link"]')) }];
   });
   const header = path.toLowerCase() === '/' + account &&
     [...column?.querySelectorAll('[data-testid="UserName"]') ?? []].find(e => visible(e) && !e.closest('article') &&

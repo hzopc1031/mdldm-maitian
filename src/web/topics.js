@@ -37,6 +37,7 @@ function writing(p) {
 }
 
 function headline(p) {
+  if (p.articleTitle) return p.articleTitle;
   const s=trim(p.content).replace(/^[^\p{L}\d@#]+/u,'').replace(/[!！]{2,}/g,'！');
   const version=s.match(/\b[a-z]{2,}[ -]?\d+\.\d+\b/i)?.[0];
   const file=s.match(/\b[\w-]+\.(?:md|json|toml|yaml)\b/i)?.[0];
@@ -49,7 +50,7 @@ export function summarize(t,works=[]) {
   const posts=[...t.posts].sort((a,b)=>score(b)-score(a));
   const p=posts[0],authors=new Set(posts.map(x=>x.author)).size;
   const age=Math.min(...posts.map(sampleAge)),quality=trim(p.content);
-  const weak=p.reply || p.repost || quality.length<12 || /优惠码|加我微信|付费社群|link in bio|限时返佣/i.test(quality);
+  const weak=p.reply || p.repost || (!p.articleTitle && quality.length<12) || /优惠码|加我微信|付费社群|link in bio|限时返佣/i.test(quality);
   const angle=writing(p);
   const title=t.title||headline(p);
   const terms=tokens(title);
@@ -180,7 +181,7 @@ export function mountTopics(root,initial,episodes,{esc,toast}) {
       <div class="xt-meta"><a href="${esc(q.url)}" target="_blank" rel="noreferrer">@${esc(q.author)} ↗</a>
       <span>${stamp(q.createdAt)}</span><span>${fmt(q.views)} 阅 · ${fmt(q.likes)} 赞 · ${fmt(q.bookmarks)} 藏 · ${fmt(q.replies)} 评</span></div>
       <p class="xt-copy">${esc(q.content||'仅媒体或长文，请打开原帖核对')}${q.truncated?' …（节选）':''}</p>
-      <div class="xt-meta">${q.via.map(k=>sourceNames[k]).join(' / ')} · ${q.samples} 次采样 · ${stamp(q.at)}
+      <div class="xt-meta">${q.articleTitle?'X 长文 · ':''}${q.via.map(k=>sourceNames[k]).join(' / ')} · ${q.samples} 次采样 · ${stamp(q.at)}
       <button data-do="excerpt">展开</button><button data-rescan="${q.id}">复扫</button>${q.id!==t.id?`<button data-split="${q.id}">拆出</button>`:''}</div>
       ${q.speed?`<small>${stamp(q.speed.from)} 至 ${stamp(q.speed.to)}，新增 ${fmt(q.speed.delta)} 阅读，约 ${fmt(q.speed.rate)} / 时</small>`:''}
       </article>`).join('');

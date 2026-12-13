@@ -146,7 +146,8 @@ export async function readX(operation, input, scoped, handle, { browser, topicCa
         let observed;
         do {
           const id = await identity();
-          const view = await page.evaluate(xReadView, profileHandle ?? account);
+          const view = topicCards ? await page.evaluate(xReadView, profileHandle ?? account, null, true)
+            : await page.evaluate(xReadView, profileHandle ?? account);
           checkPage(view);
           if (id.login || /^https:\/\/x\.com\/i\/(?:flow\/login|jf\/onboarding)/i.test(id.url)) {
             attention('X_LOGIN_REQUIRED', 'X 登录已失效，请在该槽位登录', 401);
@@ -211,6 +212,7 @@ export async function readX(operation, input, scoped, handle, { browser, topicCa
           if (topicCards) {
             const { authorHandle, authorName, content, hasMedia, isTruncated, isRetweet, isReply, ad } = card;
             posts.push({ ...fields, authorHandle, authorName, content, hasMedia, isTruncated, isRetweet, isReply,
+              articleTitle: card.articleTitle,
               ad, metrics: xReadMetrics(card), observedAt: sampledAt() });
           } else posts.push({ ...fields, ...xReadMetrics(card) });
         }
@@ -239,7 +241,8 @@ export async function readX(operation, input, scoped, handle, { browser, topicCa
             const { url, authorHandle, authorName, isBlueVerified, content, hasMedia, isRetweet, isReply, isTruncated } = card;
             const { quotes, ...metrics } = xReadMetrics(card);
             candidates.set(card.id, { url, authorHandle, authorName, isBlueVerified, content, createdAt: utc(card.createdAt),
-              metrics, hasMedia, isRetweet, isReply, isTruncated, alreadyRepliedByAccount: replyFlag(card) });
+              metrics, hasMedia, isRetweet, isReply, isTruncated, alreadyRepliedByAccount: replyFlag(card),
+              ...(topicCards && card.articleTitle ? {articleTitle: card.articleTitle} : {}) });
           }
           if (view.empty || candidates.size >= input.limit || scroll === 8 || !await page.evaluate(scrollXRead)) break;
           await wait(450);

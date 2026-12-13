@@ -95,6 +95,13 @@ try {
   assert.equal((await call({op:'scan',source:'links',links:['https://x.com/test3/status/3?s=20']})).status,200);
   assert.equal((await call({op:'scan',...source})).status,200);
   assert.equal((await call()).topics[0].owner,'mine');
+  const empty=store.capture(sample([card(9,'')],300),{source:'links'});
+  assert.equal(summarize(present(empty).topics.at(-1)).weak,true);
+  const filled=store.capture(sample([{...card(9,'短标题 正文节选'),articleTitle:'短标题',isTruncated:true}],330),{source:'review'});
+  const article=summarize(present(filled).topics.at(-1));
+  assert.equal(article.weak,false);
+  assert.equal(article.title,'短标题');
+  assert.equal(article.p.samples,2);
   assert.deepEqual(fs.readdirSync(home),['data']);
   assert.deepEqual(fs.readdirSync(path.join(home,'data')),['x-topics']);
   console.log('TOPICS PASS · offline HTTP, account isolation, local origin, dedupe, rate, merge, split, assignment, stale updates, busy lock, input limits, Mac gating');

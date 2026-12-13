@@ -99,6 +99,7 @@ export function createTopicStore(home) {
       }
       if (content && (!row.isTruncated || content.length>=post.content.length)) {
         post.content=content;
+        post.articleTitle=text(row.articleTitle,200);
         post.truncated=!!row.isTruncated || row.content.trim().length>content.length;
       }
       post.createdAt ||= createdAt;
