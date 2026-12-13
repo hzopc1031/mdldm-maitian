@@ -8,7 +8,7 @@ import { reportL1Progress } from './l1-progress.mjs';
 import {dayWindow, inDayWindow} from './l1-collection-window.mjs';
 import {beijingDay} from './l1-config.mjs';
 import {bindConfiguredX} from './x-accounts.mjs';
-import { visibleXIdentity, visibleXFollowers, visibleXPosts, visibleXMetricLabel, scrollXProfile, xNumber, parseXLabel, selectXPosts } from './l1-x-dom.mjs';
+import { visibleXIdentity, visibleXLoginNotice, visibleXFollowers, visibleXPosts, visibleXMetricLabel, scrollXProfile, xNumber, parseXLabel, selectXPosts } from './l1-x-dom.mjs';
 
 
 export async function assertXAccount(page, account, wait = pause) {
@@ -23,7 +23,11 @@ export async function assertXAccount(page, account, wait = pause) {
   throw new Error(`停止：无法确认可见登录账号为 @${account}；本次 X 未写库`);
 }
 
-export async function loginX(config, { waitLogin = false, withBrowser=withL1Browser, bind=bindConfiguredX, manualSignIn } = {}) {
+export async function loginX(config, { waitLogin = false, manualLogin=false, manualSignIn, withBrowser=withL1Browser, bind=bindConfiguredX } = {}) {
+ if(config._sharedXRoute){reportL1Progress('checking_login');await withBrowser(config,async page=>{await assertXAccount(page,l1Account(config,'x'));},'x');reportL1Progress('identity_confirmed');console.log('已确认专用 Chrome 账号');return;}
+  if(manualLogin){
+    const {nativeLoginX}=await import('./x-native-login.mjs');const handle=await nativeLoginX(config);bind(config,handle);reportL1Progress('identity_confirmed');console.log(`X原生登录已核验：@${handle}`);return;
+  }
   const account=config._xAccountRoute?config._xAccountRoute.handle:l1Account(config,'x');
   let verifiedHandle,reused=false;
   const verify=identity=>{
@@ -57,7 +61,7 @@ export async function loginX(config, { waitLogin = false, withBrowser=withL1Brow
       console.log(`请在专用窗口${account?'登录 @'+account:'自行登录X账户'}；自动轮询当前账号切换器，无需回车，超时 ${timeoutMs} 毫秒。`);
       await waitForVisibleLogin(page, visibleXIdentity, identity => {
         return verify(identity);
-      }, timeoutMs);
+      }, timeoutMs,{readNotice:visibleXLoginNotice,onNotice:message=>reportL1Progress('login_notice',{message})});
     } else {
       const terminal = createInterface({ input: process.stdin, output: process.stdout });
       try { await terminal.question(`请在该窗口${account?'登录 @'+account:'自行登录X账户'}。完成后回车校验并关闭专用 Chrome：`); }
@@ -92,7 +96,18 @@ async function persistX(observation) {
 }
 
 // 依赖注入只用于离线模拟；默认入口始终启动已核验归属的 X 专用 Chrome。
-export async function collectX(config, { withBrowser = withL1Browser, wait = pause, readRegistered = registeredXPosts, persist = persistX, now = () => new Date(), history = false, date, until, targets } = {}) {
+export async function collectX(config, { withBrowser = withL1Browser, wait = pause, readRegistered = registeredXPosts, persist = persistX, now = () => new Date(), history = false, date, until, targets, timeoutMs=600000 } = {}) {
+  if(!Number.isFinite(timeoutMs)||timeoutMs<=0||timeoutMs>600000)throw Error('X采集时限无效');
+  const deadline=Date.now()+timeoutMs;
+  const timedOut=()=>Error('X采集超过时间上限，已停止本次更新；未写入本次数据，请查看专用页面后重试');
+  const bounded=async task=>{
+    const remaining=deadline-Date.now();if(remaining<=0)throw timedOut();
+    let timer;
+    try{return await Promise.race([Promise.resolve().then(task),new Promise((_,reject)=>{timer=setTimeout(()=>reject(timedOut()),remaining);})]);}
+    finally{clearTimeout(timer);}
+  };
+  const originalWait=wait;wait=()=>bounded(originalWait);
+  reportL1Progress('collecting',timeoutMs);
   const account=l1Account(config,'x'), PROFILE=`https://x.com/${account}`;
   const window = history || targets ? null : dayWindow(date || beijingDay(now()), until || now());
   if(targets?.some(p=>!/^\d+$/.test(p.id)||p.url?.toLowerCase()!==`${PROFILE}/status/${p.id}`.toLowerCase()))
@@ -113,7 +128,8 @@ export async function collectX(config, { withBrowser = withL1Browser, wait = pau
     if (window) selected.posts = selected.posts.filter(p => inDayWindow(p.created_at, window));
     return selected;
   };
-  const observation = await withBrowser(config, async page => {
+  const observation = await bounded(()=>withBrowser(config, async rawPage => {
+    const page={goto:(...args)=>bounded(()=>rawPage.goto(...args)),evaluate:(...args)=>bounded(()=>rawPage.evaluate(...args))};
     await page.goto(PROFILE); await assertXAccount(page, account, wait);
     if(targets){
       const posts=targets.map(post=>({...post}));
@@ -138,9 +154,11 @@ export async function collectX(config, { withBrowser = withL1Browser, wait = pau
       for (const card of batch) cards.set(card.id || JSON.stringify(card), card);
       stagnant = cards.size === before ? stagnant + 1 : 0;
       const selected = select(batch, started);
+      reportL1Progress('discovering', {round:round+1,completed:select([...cards.values()],started).posts.length});
       const older = window ? batch.some(p => !p.pinned && p.author?.toLowerCase()===account.toLowerCase() && p.permalinkAuthor?.toLowerCase()===account.toLowerCase() && ['original','quote'].includes(p.kind) && Date.parse(p.created_at)<Date.parse(window.start)) : selected.skipped.outsideWindow > 0;
       oldRounds = batch.length && !selected.posts.length && older ? oldRounds + 1 : 0;
       if ((stagnant >= 3 && atEnd) || oldRounds >= 3) { complete = true; break; }
+      if(stagnant>=8)throw Error('X作品列表连续8轮没有加载新内容，已停止本次更新；未写入本次数据，请检查专用页面或网络后重试');
       atEnd = await page.evaluate(scrollXProfile);
     }
     if (!cards.size || !complete) throw new Error('X 主页为空或达到低频遍历上限；本次 X 未写库');
@@ -152,7 +170,7 @@ export async function collectX(config, { withBrowser = withL1Browser, wait = pau
     await wait(); await page.goto(PROFILE); await assertXAccount(page, account, wait);
     console.log(`X ${account}：${window ? window.date+'（北京时间）' : '历史近30天'} ${selected.posts.length} 篇；日期未知跳过 ${selected.skipped.unknownTime}；补读 ${posts.size} 篇；粉丝 ${followers ?? 'NULL'}`);
     return { platform: 'x', account, accountId:config._xAccountRoute?.id, captured_at: now().toISOString(), source: 'chrome/page', followers, posts: [...posts.values()], ...(window ? {collection:{...window, complete:selected.skipped.unknownTime===0,unknownDates:selected.skipped.unknownTime}} : {}) };
-  }, 'x');
+  }, 'x', {sharedWindow:true}));
   // 浏览器阶段与最终账号校验全部成功、关闭本次 Chrome 后才打开可写数据库。
   reportL1Progress('saving');
   return persist(observation);

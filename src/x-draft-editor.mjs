@@ -2,9 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
-import { visibleXIdentity, visibleXPosts } from './l1-x-dom.mjs';
+import { visibleXIdentity } from './l1-x-dom.mjs';
 import { chooseXQuote, normalizeXQuoteUrl, openXQuoteMenu } from './x-quote.mjs';
 import {home} from './l1-config.mjs';
+import {matchesSharedXRoute} from './x-shared-routes.mjs';
+import {confirmXPublication,xSubmissionSignal,xPublishedCards,expandXPost} from './x-publication-proof.mjs';
+import {renderedXEditorText,renderedXText,xPageExpression} from './x-rendered-text.mjs';
+import {closeOwnedXTarget,watchXBeforeUnload} from './x-owned-target.mjs';
 
 const port = 9336;
 const compose = 'https://x.com/compose/post';
@@ -13,6 +17,7 @@ const humanDelay = () => delay(1000 + Math.floor(Math.random() * 4000));
 const fileSelector = 'input[type="file"][data-testid="fileInput"]';
 
 export function isDedicatedXProfile(value, browserPort=9336) {
+  if(matchesSharedXRoute(value,browserPort))return true;
   if(typeof value==='string'&&Number.isInteger(browserPort)&&browserPort>=9410&&browserPort<9500){
     const id=path.basename(value).match(/^chrome-profile-l1-(x-[a-f0-9]{24})$/)?.[1];
     return !!id&&path.resolve(value)===path.resolve(home,'chrome-profile-l1-'+id);
@@ -22,7 +27,8 @@ export function isDedicatedXProfile(value, browserPort=9336) {
     /[\\/]agent-publish[\\/]x[\\/]chrome-profile$/i.test(path.normalize(value));
 }
 
-export async function queryDedicatedXBrowserOwner(expectedProfile) {
+export async function queryDedicatedXBrowserOwner(expectedProfile,browserPort=9336) {
+  if(!isDedicatedXProfile(expectedProfile,browserPort))throw Error('X专用浏览器路由未登记');
   if (process.platform !== 'win32') throw new Error('X 文图填写需要 Windows 专用 Chrome');
   const powershell = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
   const getOwner = [
@@ -30,7 +36,7 @@ export async function queryDedicatedXBrowserOwner(expectedProfile) {
     '[Console]::OutputEncoding = [Text.Encoding]::UTF8',
     'try {',
     'Import-Module NetTCPIP -ErrorAction Stop',
-    '$s = @(Get-NetTCPConnection -State Listen -LocalPort 9336)',
+    '$s = @(Get-NetTCPConnection -State Listen -LocalPort '+browserPort+')',
     "if ($s.Count -ne 1 -or $s[0].LocalAddress -ne '127.0.0.1') { throw 'listener' }",
     "$p = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $s[0].OwningProcess)",
     `$m = [regex]::Matches($p.CommandLine, '--user-data-dir=(?:"([^"]+)"|([^ ]+))')`,
@@ -57,25 +63,26 @@ export async function queryDedicatedXBrowserOwner(expectedProfile) {
         detail = [safe, ...codes].filter(Boolean).join(' / ');
       }
     } catch { /* Child diagnostics may be unavailable if PowerShell could not start. */ }
-    throw new Error(`X 专用 Chrome 9336 的进程归属检查未通过（${detail}）`);
+    throw new Error(`X 专用 Chrome ${browserPort} 的进程归属检查未通过（${detail}）`);
   }
-  if (!Number.isInteger(owner?.pid) || !isDedicatedXProfile(owner.profile) ||
+  if (!Number.isInteger(owner?.pid) || !isDedicatedXProfile(owner.profile,browserPort) ||
     path.resolve(owner.profile).toLowerCase() !== path.resolve(expectedProfile).toLowerCase()) {
     throw new Error('X 专用 Chrome profile 与配置不匹配');
   }
   return owner;
 }
 
-async function connectDedicatedBrowser(expectedProfile) {
-  const owner = await queryDedicatedXBrowserOwner(expectedProfile);
-  const response = await fetch(`http://127.0.0.1:${port}/json/version`, { redirect: 'error', signal: AbortSignal.timeout(5000) });
+export async function connectDedicatedBrowser(expectedProfile,browserPort=9336) {
+  const owner = await queryDedicatedXBrowserOwner(expectedProfile,browserPort);
+  const response = await fetch(`http://127.0.0.1:${browserPort}/json/version`, { redirect: 'error', signal: AbortSignal.timeout(5000) });
   if (!response.ok) throw new Error('X 专用 Chrome 调试入口不可用');
   const version = await response.json();
-  if (!/^ws:\/\/127\.0\.0\.1:9336\/devtools\/browser\/[A-Za-z0-9-]+$/.test(version.webSocketDebuggerUrl)) {
+  if (!new RegExp(`^ws://127\\.0\\.0\\.1:${browserPort}/devtools/browser/[A-Za-z0-9-]+$`).test(version.webSocketDebuggerUrl)) {
     throw new Error('X 专用 Chrome 调试地址未核实');
   }
   const ws = new WebSocket(version.webSocketDebuggerUrl);
   const pending = new Map();
+  const dialogs=watchXBeforeUnload();
   let sequence = 0;
   try {
     await new Promise((resolve, reject) => {
@@ -89,6 +96,7 @@ async function connectDedicatedBrowser(expectedProfile) {
   }
   ws.addEventListener('message', event => {
     const message = JSON.parse(event.data);
+    dialogs.observe(message);
     const item = pending.get(message.id);
     if (!item) return;
     pending.delete(message.id);
@@ -103,9 +111,10 @@ async function connectDedicatedBrowser(expectedProfile) {
     }
     pending.clear();
   });
-  return {
+  const browser={
     pid: owner.pid,
     close: () => ws.close(),
+    acceptBeforeUnload: sessionId=>dialogs.accept(browser.send,sessionId),
     send(method, params = {}, sessionId) {
       return new Promise((resolve, reject) => {
         if (ws.readyState !== WebSocket.OPEN) return reject(new Error('X 专用 Chrome 连接不可用'));
@@ -125,6 +134,7 @@ async function connectDedicatedBrowser(expectedProfile) {
       });
     },
   };
+  return browser;
 }
 
 // 序列化到新建编辑页，用可见控件定位正文和附件。
@@ -166,7 +176,8 @@ export function editorView(editorSelector, fileSelector, action, expectedText, e
     }
   }
   const ownMedia = el => visible(el) && !quoteCard?.contains(el);
-  const removers = [...composer.querySelectorAll('[data-testid="removeMedia"], [data-testid="attachments"] button[aria-label="Remove media"]')].filter(ownMedia);
+  const removers = [...composer.querySelectorAll('[data-testid="removeMedia"], [data-testid="attachments"] button[aria-label], [data-testid="attachments"] [role="button"][aria-label]')]
+    .filter(el=>ownMedia(el)&&(el.getAttribute('data-testid')==='removeMedia'||/^(?:Remove media|移除媒体)$/i.test(el.getAttribute('aria-label')||'')));
   const images = [...composer.querySelectorAll('[data-testid="attachments"] img')].filter(ownMedia);
   const busy = [...composer.querySelectorAll('[role="progressbar"], [aria-busy="true"]')].some(el => {
     if (!visible(el)) return false;
@@ -177,10 +188,12 @@ export function editorView(editorSelector, fileSelector, action, expectedText, e
     const textCounter = (footer || toolbarCounter) && el.getAttribute('role') === 'progressbar' &&
       el.getAttribute('aria-valuemax') === '100' && /^\d+(?:\.\d+)?$/.test(el.getAttribute('aria-valuenow') || '') &&
       !el.closest('[data-testid="attachments"]');
-    return el.getAttribute('aria-busy') === 'true' || !textCounter;
+    const idleNavigationBar=!el.closest('[data-testid="attachments"]')&&el.getAttribute('aria-valuemax')==='100'&&el.getAttribute('aria-valuenow')==='0'&&
+      el.querySelector('[data-testid="progressBar-bar"]')?.getBoundingClientRect().width===0;
+    return el.getAttribute('aria-busy') === 'true' || !textCounter&&!idleNavigationBar;
   });
   const errors = [...composer.querySelectorAll('[role="alert"]')].some(visible);
-  const actual = editor.innerText.replace(/\r\n?/g, '\n');
+  const actual = renderedXEditorText(editor).replace(/\r\n?/g, '\n');
   const empty = !actual.trim() && !removers.length && !images.length && !inputs[0].files.length && !busy && !errors;
   if (action === 'focus') {
     if (!empty) return false;
@@ -198,7 +211,7 @@ export function editorView(editorSelector, fileSelector, action, expectedText, e
     buttons[0].click();
     return true;
   }
-  return { empty, ready, imageCount: images.length, clip: {
+  return { empty, ready, textMatches:actual===expectedText, removeCount:removers.length, busy,errors,imageCount: images.length, clip: {
     x: Math.max(0, r.x) + scrollX, y: Math.max(0, r.y) + scrollY,
     width: Math.min(innerWidth, r.right) - Math.max(0, r.x),
     height: Math.min(innerHeight, r.bottom) - Math.max(0, r.y), scale: 1,
@@ -212,90 +225,96 @@ function existingXEditor(url) {
   } catch { return false; }
 }
 
-function visibleXPublishNotice() {
-  const visible = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible';
-  const notices = [...document.querySelectorAll('[data-testid="toast"], [role="alert"], [role="status"]')]
-    .filter(el => visible(el) && !el.closest('article') &&
-      /your post was sent|post was sent|(?:帖子|貼文|推文)已(?:发送|發送|发布|發布)|已(?:发送|發送|发布|發布)(?:帖子|貼文|推文)/i.test(el.innerText || ''));
-  return {
-    page: location.href,
-    sent: notices.length > 0,
-    links: notices.flatMap(el => [...el.querySelectorAll('a[href]')].filter(visible).map(a => a.href)),
-  };
-}
-
-function xPostUrl(value, account) {
-  try {
-    const url = new URL(value);
-    const match = url.pathname.match(/^\/([A-Za-z0-9_]+)\/status\/([1-9]\d*)$/);
-    if (url.origin === 'https://x.com' && !url.username && !url.password &&
-        match?.[1].toLowerCase() === account.toLowerCase()) return url.origin + url.pathname;
-  } catch { /* No usable permalink. */ }
-  return null;
-}
-
-function matchingXProfilePost(cards, { account, text, imageCount, startedAt }) {
-  const comparable = value => value.replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ').replace(/\u200b/g, '');
-  const expected = comparable(text);
-  // X may display timestamps rounded to whole seconds.
-  const firstSecond = Math.floor(startedAt / 1000) * 1000;
-  const handle = account.toLowerCase();
-  const urls = new Set();
-  for (const card of cards) {
-    const publishedAt = Date.parse(card.created_at);
-    if (card.pinned || !['original', 'quote'].includes(card.kind) || card.author?.toLowerCase() !== handle ||
-        !Number.isFinite(publishedAt) || publishedAt < firstSecond || publishedAt > Date.now() ||
-        card.images !== imageCount || comparable(card.text) !== expected) continue;
-    const url = xPostUrl(card.url, account);
-    if (url) urls.add(url);
-  }
-  return urls.size === 1 ? [...urls][0] : null;
-}
-
-export async function confirmXPublish({ evaluate, openProfile, account, text, imageCount, startedAt, before, evidence, wait = delay }) {
-  const staleLinks = new Set(before.links.map(url => xPostUrl(url, account)?.toLowerCase()));
-  let profile;
-  try {
-    for (let i = 0; i < 80; i++) {
-      // A navigation can temporarily replace the editor's JS context.
-      const notice = await evaluate(visibleXPublishNotice).catch(() => null);
-      if (notice) {
-        evidence.publishPage = notice.page;
-        evidence.publishNoticeSeen ||= notice.sent;
-        const links = new Set(notice.links.map(url => xPostUrl(url, account))
-          .filter(url => url && !staleLinks.has(url.toLowerCase())));
-        if (links.size === 1) return { url: [...links][0], source: 'success-notice' };
-
-        const detailUrl = xPostUrl(notice.page, account);
-        if (detailUrl) {
-          const cards = await evaluate(visibleXPosts, [true]).catch(() => []);
-          const detail = cards.filter(card => card.url?.toLowerCase() === detailUrl.toLowerCase());
-          const url = matchingXProfilePost(detail, {account, text, imageCount, startedAt});
-          if (url) return { url, source: 'post-page' };
-        }
+// Read the saved draft in a separate window. A stale or unresponsive composer
+// after Save must not be navigated, cleared or submitted a second time.
+export async function verifySavedXDraft(browser,{account,text,imageCount,folder,onCleanup=()=>{}}){
+  const {targetId}=await browser.send('Target.createTarget',{url:'about:blank',newWindow:true});
+  if(!targetId)throw Error('没有取得草稿核验窗口');
+  let receipt,sessionId;
+  try{
+    ({sessionId}=await browser.send('Target.attachToTarget',{targetId,flatten:true}));
+    if(!sessionId)throw Error('没有取得草稿核验会话');
+    const send=(method,params={})=>browser.send(method,params,sessionId);
+    const read=async(fn,args=[])=>{
+      const result=await send('Runtime.evaluate',{expression:xPageExpression(fn,args),returnByValue:true});
+      if(result.exceptionDetails)throw Error('草稿核验页面读取失败');
+      return result.result.value;
+    };
+    const goto=async url=>{
+      const result=await send('Page.navigate',{url});
+      if(result.errorText)throw Error('草稿核验页面导航失败');
+      await delay(1000);
+    };
+    const waitFor=async(check,error)=>{
+      for(let i=0;i<50;i++){
+        const result=await check();
+        if(result)return result;
+        await delay(400);
       }
-
-      if (i === 6) profile = await openProfile();
-      if (profile) {
-        const identity = await profile.evaluate(visibleXIdentity).catch(() => null);
-        if (identity?.handle?.replace(/^@/, '').toLowerCase() === account.toLowerCase() &&
-            identity.url?.toLowerCase() === `https://x.com/${account.toLowerCase()}`) {
-          const cards = await profile.evaluate(visibleXPosts, [true]).catch(() => []);
-          const url = matchingXProfilePost(cards, { account, text, imageCount, startedAt });
-          if (url) return { url, source: 'account-profile' };
-          if (i === 30 || i === 54) await profile.reload();
-        }
-      }
-      await wait(500);
+      throw Error(error);
+    };
+    const identity=async url=>{
+      const value=await read(visibleXIdentity);
+      if(value.login||value.handle&&value.handle.replace(/^@/,'').toLowerCase()!==account.toLowerCase())throw Error('草稿核验账号不符或未登录');
+      return !!value.handle&&value.url===url;
+    };
+    const click=async({x,y})=>{
+      await send('Input.dispatchMouseEvent',{type:'mousePressed',x,y,button:'left',buttons:1,clickCount:1});
+      await send('Input.dispatchMouseEvent',{type:'mouseReleased',x,y,button:'left',buttons:0,clickCount:1});
+    };
+    await send('Page.enable');
+    await goto('https://x.com/home');
+    await waitFor(()=>identity('https://x.com/home'),'未确认草稿核验窗口的当前账号');
+    await goto(compose);
+    const open=await waitFor(async()=>await identity(compose)&&read(()=>{
+      const trigger=document.querySelector('[role="dialog"] [data-testid="unsentButton"]');
+      if(!trigger)return null;
+      const box=trigger.closest('[role="dialog"]');
+      const editor=box.querySelector('[data-testid="tweetTextarea_0"]');
+      if(!editor||renderedXEditorText(editor).trim()||box.querySelector('[data-testid="attachments"] img'))return null;
+      const rect=trigger.getBoundingClientRect(),x=rect.x+rect.width/2,y=rect.y+rect.height/2;
+      return trigger.contains(document.elementFromPoint(x,y))?{x,y}:null;
+    }), '没有核实空白编辑器中的草稿箱入口');
+    await click(open);
+    const draft=await waitFor(()=>read(expected=>{
+      if(location.href!=='https://x.com/compose/post/unsent/drafts')return null;
+      const rows=[...document.querySelectorAll('[role="dialog"] button, [role="dialog"] [role="button"]')]
+        .filter(el=>el.getClientRects().length&&getComputedStyle(el).visibility==='visible');
+      const matches=rows.filter(el=>{
+        const preview=renderedXText(el).trim();
+        if(preview===expected.trim())return true;
+        const prefix=preview.match(/^([\s\S]{64,}?)(?:…|\.{3})$/u)?.[1]?.trimEnd();
+        return prefix&&expected.trim().startsWith(prefix);
+      });
+      if(matches.length!==1)return null;
+      const candidate=matches[0],rect=candidate.getBoundingClientRect(),x=rect.x+rect.width/2,y=rect.y+rect.height/2;
+      return candidate.contains(document.elementFromPoint(x,y))?{x,y}:null;
+    },[text]), '草稿列表未读到唯一匹配的全文或长文预览');
+    await click(draft);
+    const proof=await waitFor(async()=>{
+      if(!await identity(compose))return null;
+      const view=await read(editorView,[editorSelector,fileSelector,null,text,imageCount]);
+      return view?.ready?{textMatches:view.textMatches,imageCount:view.imageCount}:null;
+    },'重开草稿后未核实完整正文和附件');
+    const shot=await send('Page.captureScreenshot',{format:'png'});
+    const screenshot=path.join(folder,'x-draft-after.png');
+    fs.writeFileSync(screenshot,Buffer.from(shot.data,'base64'));
+    receipt={...proof,screenshot,checkedAt:new Date().toISOString()};
+    return receipt;
+  }finally{
+    try{
+      await closeOwnedXTarget(browser,targetId,{sessionId});
+      if(receipt)receipt.readerClosed=true;
+      onCleanup({readerClosed:true});
+    }catch(error){
+      if(receipt)Object.assign(receipt,{readerClosed:false,readerCleanupError:error.message});
+      onCleanup({readerClosed:false,readerCleanupError:error.message});
     }
-    return null;
-  } finally {
-    await profile?.close();
   }
 }
 
-// 只管理本次新建的目标。保留新编辑页及所有旧标签，断开调试连接。
-export async function fillXEditor({ account, profile, port:browserPort=9336, job, folder }, connect = connectDedicatedBrowser, { saveDraft = false, publish = false, waitHuman=humanDelay } = {}) {
+// 仅回收本次创建的编辑页和核验页，保留明确交由用户处理的页面。
+export async function fillXEditor({ account, profile, port:browserPort=9336, job, folder }, connect = connectDedicatedBrowser, { saveDraft = false, publish = false, waitHuman=humanDelay,publicationWait=ms=>delay(ms),publicationNow=()=>Date.now(),publicationRounds=40 } = {}) {
   const quoteUrl = normalizeXQuoteUrl(job.quoteUrl);
   if (!/^[A-Za-z0-9_]{1,15}$/.test(account) || !isDedicatedXProfile(profile,browserPort) || browserPort!==9336&&connect===connectDedicatedBrowser || job.submit !== false ||
       !job.content.trim() || job.content.length > 25000 || job.images.length > 4) {
@@ -304,7 +323,8 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
   const evidence = { at: new Date().toISOString(), stage: 'verify-browser', submitted: false };
   const record = () => fs.writeFileSync(path.join(folder, 'x-editor.json'), JSON.stringify(evidence, null, 2));
   record();
-  let browser;
+  let browser,editorTarget,editorSession,receipt,failure;
+  let handedOff=false;
   try {
     browser = await connect(profile);
     const send = (...args) => browser.send(...args);
@@ -316,19 +336,26 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
     const tabs = async () => (await send('Target.getTargets')).targetInfos.filter(target => target.type === 'page');
     const oldTabs = await tabs();
     evidence.existingTabs = oldTabs.length;
-    if (oldTabs.some(target => existingXEditor(target.url))) throw new Error('专用 Chrome 已有 X 编辑页，请本人先核对现稿');
+    if (oldTabs.some(target => existingXEditor(target.url))) {
+      evidence.code='X_EDITOR_OCCUPIED';
+      evidence.mayHaveSent=false;
+      throw Object.assign(Error('专用 Chrome 已有 X 编辑页，本次未填写、未发送；请先核对该页'),{code:evidence.code});
+    }
     const text = job.content.replace(/\r\n?/g, '\n');
     evidence.stage = 'open-new-editor';
     record();
-    const { targetId } = await send('Target.createTarget', { url: quoteUrl ?? compose, background: false });
+    const { targetId } = await send('Target.createTarget', { url: quoteUrl ?? compose, background: false,newWindow:true });
     if (!targetId || oldTabs.some(target => target.targetId === targetId)) throw new Error('没有确认新建独立 X 标签');
-    const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
-    if (!sessionId) throw new Error('没有确认独立 X 标签调试会话');
-    const command = (method, params) => send(method, params, sessionId);
-    const evaluate = async (fn, args = [], byValue = true, session = sessionId) => {
-      const result = await send('Runtime.evaluate', {
-        expression: `(${fn.toString()})(...${JSON.stringify(args)})`, returnByValue: byValue,
-      }, session);
+    editorTarget=targetId;
+    evidence.targetId=targetId;record();
+    ({sessionId:editorSession}=await send('Target.attachToTarget',{targetId,flatten:true}));
+    if (!editorSession) throw new Error('没有确认独立 X 标签调试会话');
+    const command = (method, params) => send(method, params, editorSession);
+    if(browser.acceptBeforeUnload)await command('Page.enable');
+    const evaluate = async (fn, args = [], byValue = true) => {
+      const result = await command('Runtime.evaluate', {
+        expression: xPageExpression(fn,args), returnByValue: byValue,
+      });
       if (result.exceptionDetails) throw new Error('X 编辑器可见控件检查失败');
       return byValue ? result.result.value : result.result.objectId;
     };
@@ -366,7 +393,9 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
     evidence.before = await shot('x-editor-before', before.clip);
     evidence.stage = 'fill-text';
     record();
-    if (!await identity() || !await view('focus')) throw new Error('X 账号或空白编辑框已变化');
+    if (!await identity() || !await view('focus')) {
+      throw new Error('X 账号或空白编辑框已变化');
+    }
     await waitHuman();
     await command('Input.insertText', { text });
     if (job.images.length) {
@@ -379,6 +408,7 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
     }
     const after = await waitFor(async () => {
       const state = await view();
+      evidence.readback=state?{textMatches:state.textMatches,imageCount:state.imageCount,removeCount:state.removeCount,busy:state.busy,errors:state.errors}:null;record();
       return state?.ready && state;
     }, '未读回完整 X 正文及已载入的全部图片，请本人核对新标签');
     if (!await identity()) throw new Error('读回时 X 身份已变化');
@@ -394,9 +424,11 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
     if (publish) {
       await waitHuman();
       if (!await identity()) throw new Error('发布前 X 身份已变化');
-      const beforePublish = await evaluate(visibleXPublishNotice);
-      evidence.stage = 'publish';
-      evidence.publishStartedAt = new Date().toISOString();
+      const beforeIds=(await evaluate(xPublishedCards)).map(c=>c.id);
+      evidence.stage = 'submitting';
+      evidence.submissionIntentAt=new Date().toISOString();
+      evidence.mayHaveSent=true;
+      evidence.submitted=null;
       record();
       const clicked = quoteUrl ? await view('submit-quote') : await evaluate(() => {
         const visible = el => el.getClientRects().length > 0;
@@ -405,31 +437,41 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
         button.click();
         return true;
       });
-      if (!clicked) throw new Error('没有找到 X 发布按钮，结果未确认；请本人核对页面');
-      const receipt = await confirmXPublish({
-        evaluate, account, text, imageCount: after.imageCount, evidence, before: beforePublish,
-        startedAt: Date.parse(evidence.publishStartedAt),
-        openProfile: async () => {
-          const {targetId: profileId} = await send('Target.createTarget', {url: `https://x.com/${account}`, background: true}).catch(() => ({}));
-          if (!profileId || profileId === targetId || oldTabs.some(tab => tab.targetId === profileId)) return null;
-          const close = () => send('Target.closeTarget', {targetId: profileId}).catch(() => {});
-          const {sessionId: profileSession} = await send('Target.attachToTarget', {targetId: profileId, flatten: true}).catch(() => ({}));
-          if (!profileSession) { await close(); return null; }
-          return {
-            evaluate: (fn, args) => evaluate(fn, args, true, profileSession),
-            reload: () => send('Page.reload', {}, profileSession).catch(() => {}),
-            close,
-          };
-        },
-      });
-      if (receipt) {
-        evidence.submitted = true;
-        evidence.publishUrl = receipt.url;
-        evidence.publishProof = receipt.source;
-      }
-      record();
-      if (!receipt) throw new Error('未核实 X 原帖公开链接，结果未确认；请到主页核对，勿重发');
-      return { submitted: true, url: receipt.url, proof: receipt.source, editorFilled: true, imageCount: after.imageCount, screenshot: evidence.after };
+      if (!clicked) {Object.assign(evidence,{mayHaveSent:false,submitted:false});record();throw new Error('没有找到 X 发布按钮，结果未确认；请本人核对页面');}
+      evidence.stage='verifying';record();
+      try{
+        const proof=await confirmXPublication({
+          wait:publicationWait,now:publicationNow,rounds:publicationRounds,
+          expected:{account,text,imageCount:after.imageCount,submissionIntentAt:evidence.submissionIntentAt,beforeIds},
+          sourceSignal:()=>evaluate(xSubmissionSignal),
+          onEvidence:feedback=>{Object.assign(evidence,feedback);record();},
+          async openReader(){
+            const {targetId:readerTarget}=await send('Target.createTarget',{url:'about:blank',background:true});
+            if(!readerTarget||oldTabs.some(t=>t.targetId===readerTarget)||readerTarget===targetId)throw Error('没有取得独立核验标签');
+            let readerSession;
+            const closeReader=async()=>{
+              try{await closeOwnedXTarget(browser,readerTarget,{sessionId:readerSession});evidence.readerClosed=true;}
+              catch(error){Object.assign(evidence,{readerClosed:false,readerCleanupError:error.message});throw error;}
+            };
+            try{
+              ({sessionId:readerSession}=await send('Target.attachToTarget',{targetId:readerTarget,flatten:true}));
+              if(!readerSession)throw Error('没有取得独立核验会话');
+              const readerCommand=(method,params={})=>send(method,params,readerSession);
+              await readerCommand('Page.enable');await readerCommand('Runtime.enable');
+              const read=async(fn,...args)=>{const r=await readerCommand('Runtime.evaluate',{expression:xPageExpression(fn,args),returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error('公开帖子读取失败');return r.result.value;};
+              return {
+                async goto(url){const r=await readerCommand('Page.navigate',{url});if(r.errorText)throw Error('公开帖子导航失败');await publicationWait(1000);},
+                identity:()=>read(visibleXIdentity),cards:()=>read(xPublishedCards),
+                expand:url=>read(expandXPost,url),
+                async screenshot(){const r=await readerCommand('Page.captureScreenshot',{format:'png'});evidence.publicScreenshot=path.join(folder,'x-publication-verified.png');fs.writeFileSync(evidence.publicScreenshot,Buffer.from(r.data,'base64'));},
+                close:closeReader
+              };
+            }catch(e){await closeReader().catch(()=>{});throw e;}
+          }
+        });
+        receipt={...proof,editorFilled:true,screenshot:evidence.publicScreenshot||evidence.after};
+        return receipt;
+      }catch(e){e.publicationEvidence={submitted:evidence.submitted,mayHaveSent:evidence.mayHaveSent,submissionIntentAt:evidence.submissionIntentAt,platformFeedback:evidence.platformFeedback,candidateUrls:evidence.candidateUrls,publicVerified:false,verificationCheck:evidence.verificationCheck};throw e;}
     }
     if (saveDraft) {
       evidence.stage = 'save-draft';
@@ -448,7 +490,10 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
         throw new Error('没有找到 X 编辑框关闭按钮，结果未确认；请到草稿箱核对');
       }
       await delay(1200);
-      const saved = await evaluate(() => {
+      evidence.draftSaveIntentAt=new Date().toISOString();
+      record();
+      let saved;
+      try{saved=await evaluate(() => {
         const visible = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible';
         const confirm = document.querySelector('[data-testid="confirmationSheetConfirm"]');
         if (confirm && visible(confirm)) { confirm.click(); return true; }
@@ -457,53 +502,48 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
         if (!target) return false;
         target.click();
         return true;
-      });
-      if (!saved) {
+      });}catch(error){evidence.draftSaveClickError=error.message;}
+      if (saved===false) {
         evidence.draftSaved = false;
         record();
         throw new Error('没有出现 X 保存草稿确认，结果未确认；请到草稿箱核对');
       }
-      await delay(2200);
-      const toast = await evaluate(() => document.body.innerText);
-      evidence.draftToast = typeof toast === 'string' ? toast.slice(-2000) : '';
-      evidence.draftSaved = /saved to drafts|保存到草稿|已保存|草稿箱|saved/i.test(evidence.draftToast);
-      evidence.draftCheckedBy = evidence.draftSaved ? 'toast' : null;
-      if (!evidence.draftSaved) {
-        // 兜底：重开编辑框，点右上角 Drafts，按首行文字核对。
-        await command('Page.navigate', { url: compose }).catch(() => {});
-        await delay(3500);
-        const opened = await evaluate(() => {
-          const visible = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible';
-          const button = [...document.querySelectorAll('[role="button"], button, a, span')]
-            .filter(visible).find(el => /^(drafts|草稿|草稿箱)$/i.test((el.innerText || '').trim()));
-          if (!button) return false;
-          button.click();
-          return true;
-        });
-        if (opened) {
-          await delay(2200);
-          const head = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean)[0]?.slice(0, 20) || '';
-          const found = head ? await evaluate(needle => document.body.innerText.includes(needle), [head]) : false;
-          if (found) {
-            evidence.draftSaved = true;
-            evidence.draftCheckedBy = 'drafts-panel';
-            evidence.draftFirstLine = head;
-          }
+      evidence.stage='verify-saved-draft';
+      evidence.draftSaveClickConfirmed=saved===true;
+      record();
+      const proof=await verifySavedXDraft(browser,{account,text,imageCount:after.imageCount,folder,onCleanup:result=>Object.assign(evidence,result)});
+      evidence.stage = 'draft-saved';
+      evidence.draftSaved=true;
+      evidence.draftCheckedBy='reopened-draft';
+      evidence.draftProof=proof;
+      record();
+      receipt={ submitted: false, editorFilled: true, draftSaved: true, imageCount: after.imageCount, screenshot: proof.screenshot };
+      return receipt;
+    }
+    handedOff=true;
+    return { submitted: false, editorFilled: true, imageCount: after.imageCount, screenshot: evidence.after };
+  } catch(error){
+    if(publish&&evidence.submissionIntentAt&&!error.publicationEvidence){
+      error.publicationEvidence={submitted:evidence.submitted,mayHaveSent:evidence.mayHaveSent,submissionIntentAt:evidence.submissionIntentAt,publicVerified:false};
+    }
+    failure=error;evidence.error=error.message;throw error;
+  } finally {
+    try{
+      if(editorTarget&&!handedOff){
+        try{
+          await closeOwnedXTarget(browser,editorTarget,{sessionId:editorSession});
+          evidence.editorClosed=true;
+        }catch(error){
+          evidence.editorClosed=false;
+          evidence.editorCleanupError=error.message;
         }
       }
-      evidence.stage = 'draft-saved';
-      const full = await command('Page.captureScreenshot', { format: 'png' }).catch(() => null);
-      if (full?.data) {
-        const file = path.join(folder, 'x-draft-after.png');
-        fs.writeFileSync(file, Buffer.from(full.data, 'base64'));
-        evidence.draftScreenshot = file;
-      }
+      const cleanup=Object.fromEntries(['editorClosed','editorCleanupError','readerClosed','readerCleanupError']
+        .filter(key=>key in evidence).map(key=>[key,evidence[key]]));
+      if(receipt)Object.assign(receipt,cleanup);
+      if(failure&&Object.keys(cleanup).length)failure.xCleanup=cleanup;
+      evidence.finishedAt=new Date().toISOString();
       record();
-      if (!evidence.draftSaved) throw new Error('未读到 X 草稿保存确认（提示和 Drafts 列表都没有），结果未确认；请到草稿箱核对');
-      return { submitted: false, editorFilled: true, draftSaved: true, imageCount: after.imageCount, screenshot: evidence.after };
-    }
-    return { submitted: false, editorFilled: true, imageCount: after.imageCount, screenshot: evidence.after };
-  } finally {
-    browser?.close();
+    }finally{browser?.close();}
   }
 }

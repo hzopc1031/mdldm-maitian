@@ -47,6 +47,7 @@ export function writePreparationLink(db,id,result) {
     const row=db.prepare('SELECT record FROM publish_preparations WHERE id=?').get(id);
     if(!row)throw new Error('准备记录不存在');
     const record=JSON.parse(row.record);
+    const priorState=record.state;
     if(record.platform!==result.platform||record.state==='running')throw new Error('准备记录平台或运行状态已变化');
     const isX=record.platform==='x';
     if(isX&&record.account&&record.account.toLowerCase()!==result.account.toLowerCase())throw Error('核验回执与稿件绑定X账户不一致');
@@ -68,13 +69,12 @@ export function writePreparationLink(db,id,result) {
 
     if(record.episodeId)writeTask(db,record.episodeId,result.platform,result);
     const submittedHere=record.submission?.submitted===true&&record.operations?.some(op=>op.kind==='publish'&&op.state==='submitted');
-    const note=isX
-      ? '已从 X 公开原帖核验链接。'
-      : submittedHere?'本系统已提交小红书，随后从可见已发布列表核对了公开链接。':'外部发布后，从可见已发布列表核对了公开链接；本系统未执行发布。';
-    Object.assign(record,{url:result.url,state:'published',linkCheckedAt:result.checkedAt,note});
-    if (result.xPublishAttempt) {
-      record.evidence={...record.evidence,submitted:true,url:result.url,proof:'public-post-readback'};
-      delete record.error;
+    const submittedXHere=isX&&(!!result.xPublishAttempt||record.kind==='publish'&&record.evidence?.submitted===true&&record.operations?.some(op=>op.kind==='publish'));
+    Object.assign(record,{url:result.url,state:'published',linkCheckedAt:result.checkedAt,
+      note:submittedXHere?'本系统已提交X，随后只读核验公开帖子并补记回执；未重复发送。':isX?'已从 X 公开原帖核验链接。':submittedHere?'本系统已提交小红书，随后从可见已发布列表核对了公开链接。':'外部发布后，从可见已发布列表核对了公开链接；本系统未执行发布。'});
+    if(submittedXHere&&(result.publicVerified===true||result.xPublishAttempt)){
+      record.evidence={...record.evidence,submitted:true,url:result.url,proof:'public-post-readback',...(result.publicVerified===true?{publicVerified:true,verifiedAt:result.checkedAt}:{}),...(result.screenshot?{screenshot:result.screenshot}:{})};
+      record.readOnlyVerifications=[...(record.readOnlyVerifications||[]),{at:result.checkedAt,url:result.url,priorError:record.error||null,priorState}];delete record.error;
     }
     db.prepare('UPDATE publish_preparations SET record=? WHERE id=?').run(JSON.stringify(record),id);
     db.prepare('INSERT INTO logs (ts,episode_id,platform,action,result) VALUES (?,?,?,?,?)').run(result.checkedAt,record.episodeId||null,result.platform,'links','准备稿的可见公开链接已核对回写');

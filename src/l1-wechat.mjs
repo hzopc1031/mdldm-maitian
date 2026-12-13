@@ -3,7 +3,7 @@ import { withL1Browser, pause } from './l1-browser.mjs';
 import { loginTimeoutMs, waitForVisibleLogin } from './l1-login.mjs';
 import { reportL1Progress } from './l1-progress.mjs';
 import { l1Account } from './l1-account.mjs';
-import { validDay, inWindow } from './l1-config.mjs';
+import { beijingDay, validDay, inWindow } from './l1-config.mjs';
 import {dayWindow, inDayWindow} from './l1-collection-window.mjs';
 import { visibleWechatIdentity, visibleWechatFollowers, visibleWechatArticles, clickWechatSection, advanceWechatArticles, wechatNumber, wechatMetrics } from './l1-wechat-dom.mjs';
 const HOME = 'https://mp.weixin.qq.com/';
@@ -25,9 +25,16 @@ export function checkWechatIdentity(identity, account) {
 }
 export async function assertWechatAccount(page, account, wait = pause) {
   for (let i = 0; i < 6; i++) {
-    if (checkWechatIdentity(await page.evaluate(visibleWechatIdentity), account)) return;
+    const identity = await page.evaluate(visibleWechatIdentity);
+    try {
+      if (checkWechatIdentity(identity, account)) return;
+    } catch (error) {
+      reportL1Progress('identity_unconfirmed');
+      throw error;
+    }
     if (i < 5) await wait();
   }
+  reportL1Progress('identity_unconfirmed');
   throw new Error('停止：无法确认预期公众号已登录；未采集、未写库');
 }
 export async function loginWechat(config, { waitLogin = false } = {}) {
@@ -62,13 +69,17 @@ async function persistWechat(observation) {
 export async function collectWechat(config, date, { withBrowser = withL1Browser, wait = pause, persist = persistWechat, now = () => new Date(), history=false, until, targets } = {}) {
   const expected = wechatAccount(config); validDay(date);
   const window=history ? null : dayWindow(date, until || now());
+  const referenceDay=beijingDay(now());
   const observation = await withBrowser(config, async page => {
     if (!page.reusedSession) await page.goto(HOME); await assertWechatAccount(page, expected, wait);
     const account = expected || (await page.evaluate(visibleWechatIdentity)).names[0];
     let followers = null;
     if(!targets){
-      await wait(); await page.evaluate(clickWechatSection, 'followers');
-      for (let i = 0; i < 6; i++) {
+      followers = wechatNumber(await page.evaluate(visibleWechatFollowers));
+      if (followers == null) {
+        await wait(); await page.evaluate(clickWechatSection, 'followers');
+      }
+      for (let i = 0; followers == null && i < 6; i++) {
         await wait(); await assertWechatAccount(page, account, wait);
         followers = wechatNumber(await page.evaluate(visibleWechatFollowers));
         if (followers != null) break;
@@ -76,13 +87,17 @@ export async function collectWechat(config, date, { withBrowser = withL1Browser,
     }
     await wait(); await page.evaluate(clickWechatSection, 'posts');
     const posts = new Map(), unknown = new Set(), seen = new Set();
-    let complete = false;
+    let complete = false, missingIdInRange = false;
     for (let round = 0; round < 120; round++) {
       reportL1Progress('discovering',{round:round+1});
       await wait(); await assertWechatAccount(page, account, wait);
-      const cards = await page.evaluate(visibleWechatArticles);
+      const cards = await page.evaluate(visibleWechatArticles, referenceDay);
       for (const card of cards) {
-        if (!card.id || !/^[\w-]+$/.test(card.id) || card.state === 'skipped') continue;
+        if (card.state === 'skipped') continue;
+        if (!card.id || !/^[\w-]+$/.test(card.id)) {
+          if (!targets && (!card.date || (window ? card.date === window.date : inWindow(card.date, date)))) missingIdInRange = true;
+          continue;
+        }
         seen.add(card.id);
         try { validDay(card.date); } catch { unknown.add(card.id); continue; }
         unknown.delete(card.id);
@@ -100,8 +115,8 @@ export async function collectWechat(config, date, { withBrowser = withL1Browser,
     if (!complete) throw new Error('公众号遍历未确认完成（上限120轮）；未写库');
     if (!seen.size) throw new Error('公众号未读到已发表文章，可能 DOM 变化；未写库');
     await assertWechatAccount(page, account, wait);
-    console.log(`公众号：${window ? window.date : '近30个北京时间自然日'} ${posts.size} 篇；未知日期跳过 ${unknown.size} 篇；粉丝${followers == null ? '暂无' : '已读取'}。`);
-    return { platform: 'wechat', account, source: 'wechat-visible-dom', captured_at: now().toISOString(), followers, posts: [...posts.values()], ...(window ? {collection:{...window,complete:unknown.size===0,unknownDates:unknown.size}} : {}) };
+    console.log(`公众号：${window ? window.date : '近30个北京时间自然日'} ${posts.size} 篇；未知日期跳过 ${unknown.size} 篇${missingIdInRange?'；目标范围内存在缺少稳定 ID 的作品':''}；粉丝${followers == null ? '暂无' : '已读取'}。`);
+    return { platform: 'wechat', account, source: 'wechat-visible-dom', captured_at: now().toISOString(), followers, posts: [...posts.values()], ...(window ? {collection:{...window,complete:unknown.size===0&&!missingIdInRange,unknownDates:unknown.size}} : {}) };
   }, 'wechat');
   return persist(observation);
 }

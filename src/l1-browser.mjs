@@ -9,6 +9,8 @@ import { home } from './l1-config.mjs';
 import { l1Account } from './l1-account.mjs';
 import { reportL1Progress } from './l1-progress.mjs';
 import {PLATFORM_IDS,platformById} from './platform-registry.mjs';
+import {xPageExpression} from './x-rendered-text.mjs';
+import {watchXBeforeUnload} from './x-owned-target.mjs';
 export const pause = (min = 1800, max = 3200) => new Promise(resolve => setTimeout(resolve, min + Math.random() * (max - min)));
 export function browserProxyArgs(config, platform, env=process.env) {
   const value=config.l1?.[platform]?.proxy ?? (platform==='x' ? env.HTTPS_PROXY || env.HTTP_PROXY : null);
@@ -20,6 +22,7 @@ export function browserProxyArgs(config, platform, env=process.env) {
 }
 export function browserSettings(config, platform = 'xhs') {
   if (!PLATFORM_IDS.includes(platform)) throw new Error('未知 L1 浏览器平台');
+  if(platform==='x'&&config._sharedXRoute)return {profile:config._sharedXRoute.profile,port:config._sharedXRoute.port,shared:true};
   const settings = config.l1?.[platform] || {};
   // X 绝不继承旧全局的 9340/profile；小红书保留旧配置兼容。
   const route=platform==='x'?config._xAccountRoute:null;
@@ -64,7 +67,8 @@ function loopbackBrowserPid(port) {
   }
   throw new Error('X 专用浏览器监听归属未确认');
 }
-export async function withL1Browser(config, fn, platform = 'xhs', { xReadOnly = false, xReadProfileHandles = [] } = {}) {
+export async function withL1Browser(config, fn, platform = 'xhs', { xReadOnly = false, xReadProfileHandles = [], sharedWindow = false } = {}) {
+  if(platform==='x'&&config._sharedXRoute){const {withSharedXBrowser}=await import('./x-shared-browser.mjs');return withSharedXBrowser(config._sharedXRoute,fn,{newWindow:sharedWindow});}
   const { profile, port, binary } = browserSettings(config, platform);
   if (xReadOnly && (platform !== 'x' || !config._xAccountRoute?.handle)) throw new Error('只读 X 需要已绑定的独立账户');
   let existingPid;
@@ -85,6 +89,7 @@ export async function withL1Browser(config, fn, platform = 'xhs', { xReadOnly = 
   child?.once('error', error => { launchError = error; });
   child?.once('exit', () => { exited = true; rejectPending(); });
   const pending = new Map();
+  const dialogs=watchXBeforeUnload();
   function closedError() { return new Error('专用窗口已关闭，未完成账号确认；请重新点击登录，并等待工作台显示已登录'); }
   function rejectPending() {
     for (const [id,item] of pending) { clearTimeout(item.timer); item.reject(closedError()); pending.delete(id); }
@@ -166,6 +171,7 @@ export async function withL1Browser(config, fn, platform = 'xhs', { xReadOnly = 
     });
     ws.onmessage = event => {
       const message = JSON.parse(event.data);
+      dialogs.observe(message);
       if ((message.method === 'Target.detachedFromTarget' && message.params?.sessionId === session) ||
           (message.method === 'Target.targetDestroyed' && message.params?.targetId === ownedTarget) ||
           (message.method === 'Inspector.detached' && message.sessionId === session)) {
@@ -224,7 +230,7 @@ export async function withL1Browser(config, fn, platform = 'xhs', { xReadOnly = 
         if (!xReadOnly) await pause(5000, 7000);
       },
       async evaluate(fn, ...args) {
-        const result = await send('Runtime.evaluate', { expression: `(${fn.toString()})(...${JSON.stringify(args)})`, returnByValue: true, awaitPromise: true }, session);
+        const result = await send('Runtime.evaluate', { expression: xPageExpression(fn,args), returnByValue: true, awaitPromise: true }, session);
         if (result.exceptionDetails) throw new Error('页面 DOM 读取失败');
         return result.result.value;
       },
@@ -238,7 +244,7 @@ export async function withL1Browser(config, fn, platform = 'xhs', { xReadOnly = 
     };
     reveal = () => page.bringToFront();
     reportL1Progress('browser_ready');
-    return await fn(page, {pid,send,close(){}});
+    return await fn(page, {pid,send,close(){},acceptBeforeUnload:sessionId=>dialogs.accept(send,sessionId)});
   } catch (error) {
     if (cancelled) throw new Error('已取消登录，本次未采集数据');
     throw error;

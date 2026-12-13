@@ -1,4 +1,5 @@
 // Serialized into the owned X tab. Read only visible public content and controls.
+import {renderedXText} from './x-rendered-text.mjs';
 export function commentPageView(replyUrl){
  const visible=e=>!!e&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';
  const column=document.querySelector('[data-testid="primaryColumn"]')||document.querySelector('main');
@@ -16,7 +17,7 @@ export function commentPageView(replyUrl){
   const link=links[0],m=/^https:\/\/x\.com\/([^/]+)\/status\/(\d+)$/.exec(link.url);
   const texts=[...article.querySelectorAll('[data-testid="tweetText"]')].filter(e=>visible(e)&&owned(e));
   if(texts.length!==1)continue;
-  const card={id:m[2],handle:m[1].toLowerCase(),url:link.url,content:texts[0].innerText.replace(/\r\n?/g,'\n'),createdAt:link.time.getAttribute('datetime')};
+  const card={id:m[2],handle:m[1].toLowerCase(),url:link.url,content:renderedXText(texts[0]).replace(/\r\n?/g,'\n'),createdAt:link.time.getAttribute('datetime')};
   if(replyUrl&&link.url.toLowerCase()===replyUrl.toLowerCase()){
    const preview=[...article.querySelectorAll('a[href]')].filter(e=>visible(e)&&e.closest('article')===article&&
     !texts[0].contains(e)&&!e.closest('[data-testid="quoteTweet"]')&&e.closest('[data-testid^="card."]')&&
@@ -45,10 +46,11 @@ export function openCommentTarget(targetId,targetHandle){
 }
 export function commentComposer(targetId,targetHandle,account,content,action,expectedTarget,replyToRoot=false,inlineRoot=false){
  const visible=e=>!!e&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';
+ const reject=reason=>action==='diagnose'?{ready:false,reason}:null;
  const menu=document.querySelector('[data-testid="SideNav_AccountSwitcher_Button"]');
- if(!visible(menu))return null;
+ if(!visible(menu))return reject('account_menu_missing');
  const handles=[...(menu.innerText.match(/@[A-Za-z0-9_]{1,15}/g)||[]).map(h=>h.slice(1)),...menu.querySelectorAll('[data-testid^="UserAvatar-Container-"]')].map(e=>typeof e==='string'?e:e.getAttribute('data-testid').replace('UserAvatar-Container-','')).map(h=>h.toLowerCase());
- const identities=[...new Set(handles)];if(identities.length!==1||identities[0]!==account.toLowerCase())return null;
+ const identities=[...new Set(handles)];if(identities.length!==1||identities[0]!==account.toLowerCase())return reject('account_mismatch');
  const expectedUrl=`https://x.com/${targetHandle}/status/${targetId}`.toLowerCase();
  const statusTimeUrl=t=>{
   const anchor=t.closest('a[href]'),href=anchor?.href?.toLowerCase();
@@ -57,7 +59,8 @@ export function commentComposer(targetId,targetHandle,account,content,action,exp
  };
  const blocked=composer=>[...composer.querySelectorAll('[data-testid="attachments"], [role="alert"], [aria-busy="true"]')].some(visible);
  const operate=(editor,buttons)=>{
-  const text=editor.innerText.replace(/\r\n?/g,'\n');
+  const text=renderedXText(editor).replace(/\r\n?/g,'\n');
+  if(action==='diagnose')return text.trim()?reject('existing_draft'):{ready:true,reason:'focus_not_confirmed'};
   const ready=text===content&&buttons.length===1&&!buttons[0].disabled&&buttons[0].getAttribute('aria-disabled')!=='true';
   if(action==='focus'){if(text.trim())return null;editor.focus();return document.activeElement===editor;}
   if(action==='submit'){if(!ready)return null;buttons[0].click();return true;}
@@ -80,7 +83,7 @@ export function commentComposer(targetId,targetHandle,account,content,action,exp
   if(!cell||!column.contains(cell))return null;
   const texts=[...root.querySelectorAll('[data-testid="tweetText"]')].filter(e=>visible(e)&&owned(root,e));
   const authors=[...root.querySelectorAll('[data-testid="User-Name"] a[href]')].filter(e=>visible(e)&&owned(root,e));
-  if(texts.length!==1||texts[0].innerText.replace(/\r\n?/g,'\n')!==expectedTarget.content||
+  if(texts.length!==1||renderedXText(texts[0]).replace(/\r\n?/g,'\n')!==expectedTarget.content||
      !authors.some(a=>a.href.toLowerCase()===`https://x.com/${targetHandle}`.toLowerCase()))return null;
   const editors=[...cell.querySelectorAll('[data-testid="tweetTextarea_0"]')]
     .filter(e=>visible(e)&&e.isContentEditable&&!e.closest('article,[role="dialog"]'));
@@ -97,15 +100,21 @@ export function commentComposer(targetId,targetHandle,account,content,action,exp
  // X nests dialog wrappers around one composer. Count actual editors, not wrappers.
  const editors=[...document.querySelectorAll('[role="dialog"] [data-testid="tweetTextarea_0"]')].filter(e=>visible(e)&&e.isContentEditable);
  const dialog=editors.length===1?editors[0].closest('[role="dialog"]'):null;
- if(!dialog||blocked(dialog))return null;
+ if(!dialog)return reject(editors.length>1?'multiple_editors':'editor_missing');
+ const articles=scope=>[...scope.querySelectorAll('article')].filter(a=>visible(a)&&!a.closest('[data-testid="quoteTweet"],div[role="link"]'));
+ // X can render the target preview beside the inner editor wrapper but
+ // still inside the nearest common reply dialog. Never search outside it.
+ const parentDialog=dialog.parentElement?.closest('[role="dialog"]');
+ const scope=!articles(dialog).length&&parentDialog&&articles(parentDialog).length===1?parentDialog:dialog;
+ if([...scope.querySelectorAll('[data-testid="attachments"], [role="alert"], [aria-busy="true"]')].some(visible))return reject('composer_busy_or_blocked');
  const editor=editors[0];
- const targetLinks=[...dialog.querySelectorAll('article time')].filter(t=>visible(t)&&!t.closest('[data-testid="quoteTweet"],div[role="link"]')).map(statusTimeUrl).filter(Boolean);
+ const targetLinks=articles(scope).flatMap(a=>[...a.querySelectorAll('time')]).filter(t=>visible(t)&&!t.closest('[data-testid="quoteTweet"],div[role="link"]')).map(statusTimeUrl).filter(Boolean);
  const targets=[...new Set(targetLinks)];
- if(targets.length){if(targets.length!==1||targets[0]!==expectedUrl)return null;}
+ if(targets.length){if(targets.length!==1||targets[0]!==expectedUrl)return reject('target_link_mismatch');}
  else {
   // Reply previews omit the status anchor. Bind the complete preview to the
   // previously verified target and its still-present exact background link.
-  if(!expectedTarget||expectedTarget.id!==targetId||expectedTarget.handle!==targetHandle||!expectedTarget.content||!Number.isFinite(Date.parse(expectedTarget.createdAt)))return null;
+  if(!expectedTarget||expectedTarget.id!==targetId||expectedTarget.handle!==targetHandle||!expectedTarget.content||!Number.isFinite(Date.parse(expectedTarget.createdAt)))return reject('target_snapshot_invalid');
   const targetText=(article,quote)=>{
    const own=e=>e.closest('article')===article&&!quote?.contains(e)&&!e.closest('[data-testid="quoteTweet"],div[role="link"]');
    const texts=[...article.querySelectorAll('[data-testid="tweetText"]')].filter(e=>visible(e)&&own(e));
@@ -117,13 +126,13 @@ export function commentComposer(targetId,targetHandle,account,content,action,exp
       !authors.includes(`https://x.com/${targetHandle}`.toLowerCase()))return null;
    return texts[0];
   };
-  const previews=[...dialog.querySelectorAll('article')].filter(visible);
-  if(previews.length!==1)return null;
+  const previews=articles(scope);
+  if(previews.length!==1)return reject(previews.length?'target_preview_unverified':'target_preview_missing');
   const article=previews[0];
   const column=document.querySelector('[data-testid="primaryColumn"]')||document.querySelector('main');
   const backgrounds=[...column?.querySelectorAll('article')||[]].filter(a=>visible(a)&&!a.closest('[role="dialog"]')&&[...a.querySelectorAll('time')].some(t=>t.closest('article')===a&&!t.closest('[data-testid="quoteTweet"],div[role="link"]')&&statusTimeUrl(t)===expectedUrl));
   const background=backgrounds.length===1?targetText(backgrounds[0]):null;
-  if(background?.innerText.replace(/\r\n?/g,'\n')!==expectedTarget.content)return null;
+  if(!background||renderedXText(background).replace(/\r\n?/g,'\n')!==expectedTarget.content)return reject('background_target_unverified');
   const rootDialog=replyToRoot&&location.origin==='https://x.com'&&location.pathname==='/compose/post';
   const statusTeaser=/^x\.com\/([a-z0-9_]{1,15})\/(?:s|st|sta|stat|statu|status(?:\/\d*)?)…$/i;
   let preview=targetText(article),quotedAuthor;
@@ -142,7 +151,7 @@ export function commentComposer(targetId,targetHandle,account,content,action,exp
     const time=times[0]?.getAttribute('datetime');
     if(body.length!==1||!body[0].innerText.trim()||times.length!==1||!Number.isFinite(Date.parse(time))||
        avatars.length!==1||!/^[a-z0-9_]{1,15}$/.test(author??''))return null;
-    return {card,author,time,text:body[0],body:body[0].innerText.replace(/\r\n?/g,'\n')};
+    return {card,author,time,text:body[0],body:renderedXText(body[0]).replace(/\r\n?/g,'\n')};
    };
    const sameQuoteBody=(modal,page)=>{
     if(modal.body===page.body)return true;
@@ -167,8 +176,8 @@ export function commentComposer(targetId,targetHandle,account,content,action,exp
    quotedAuthor=modalQuote.author;
    preview=targetText(article,modalQuote.card);
   }
-  if(!preview)return null;
-  const excerpt=preview.innerText.replace(/\r\n?/g,'\n');
+  if(!preview)return reject('target_preview_unverified');
+  const excerpt=renderedXText(preview).replace(/\r\n?/g,'\n');
   if(quotedAuthor){
    const more=preview.nextElementSibling;
    if(visible(more)&&more.matches('button[data-testid="tweet-text-show-more-link"]')){

@@ -1,6 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {dbPath,readConfig} from '../src/l1-config.mjs';
 import {l1Account} from '../src/l1-account.mjs';
+import {xAccountConfig} from '../src/x-accounts.mjs';
 import {collectAgeSamples,ageSamplingSchema} from '../src/l1-age-sampling.mjs';
 import {collectX} from '../src/l1-x.mjs';
 import {collectNative} from '../src/l1-native.mjs';
@@ -8,7 +9,7 @@ import {collectXhs} from '../src/l1-xhs.mjs';
 import {collectWechat} from '../src/l1-wechat.mjs';
 
 const plan=JSON.parse(process.argv[2]??'[]');
-const config=readConfig(), platform=plan[0]?.platform, account=l1Account(config,platform);
+const platform=plan[0]?.platform,config=platform==='x'?xAccountConfig(readConfig()):readConfig(),account=l1Account(config,platform);
 const db=new DatabaseSync(dbPath);
 try {
   db.exec(ageSamplingSchema);

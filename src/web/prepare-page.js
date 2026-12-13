@@ -1,7 +1,7 @@
 import {xPublishControls,bindXPublishControls} from './x-publish-controls.js';
 const time=at=>at&&Number.isFinite(Date.parse(at))?new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'short',timeStyle:'short'}).format(new Date(at)):'时间未记录';
 const short=id=>String(id).slice(0,8);
-const tag=(esc,item)=>`<span class="status-tag" data-state="${esc(item.state)}" data-record-id="${esc(item.recordId??'')}">${esc(item.name)}${item.platform==='x'&&item.account?' @'+esc(item.account):''} · ${esc(item.label)}</span>`;
+const tag=(esc,item)=>`<span class="status-tag" data-state="${esc(item.state)}" data-record-id="${esc(item.recordId??'')}">${esc(item.name)}${item.platform==='x'&&item.account?' @'+esc(item.account):''} · ${esc(item.label)}</span>${item.publicUrl?` <a href="${esc(item.publicUrl)}" target="_blank" rel="noopener noreferrer">查看原帖</a>`:""}`;
 const publishingHint=data=>data.xhsSchedulePage?'X 可按稿件直接发布。小红书通过专用入口安排定时和核对回执，公众号仅存草稿。':'公众号仅存草稿；X 和小红书可按稿件设置直接发布，发布后核对公开链接。';
 const reference=(esc,item)=>`<span class="note">${esc(short(item.rowId))}${item.recordId?' / '+esc(short(item.recordId)):''}</span>`;
 let activeColumn='全部',lastData=null;
@@ -22,13 +22,35 @@ export function prepareSections(esc,data) {
   <section class="panel status-section" aria-labelledby="status-failures-heading"><h2 class="h2" id="status-failures-heading">失败详情</h2><p class="note">未知结果请先核对原平台，避免重复执行。旧记录缺少的报错字段不补造。</p>${data.failures.map(item=>`<details class="status-failure" data-failure-record="${esc(item.recordId??'')}"><summary>${esc(item.title)} · ${esc(item.name)} · ${esc(item.label)} ${reference(esc,item)}</summary><dl>${Object.entries(item.detail).map(([key,value])=>`<dt>${esc(key)}</dt><dd><pre>${esc(value||'未记录')}</pre></dd>`).join('')}</dl></details>`).join('')||'<p class="note">暂无失败或未知记录。</p>'}</section>`;
 }
 export function preparePage(esc,data) {
- return `<main class="publish-page status-page"><header class="publish-heading"><div><h1 class="h1">发布状态</h1><p class="lead">内容由 AI 提交，这里查看进度和待办。</p></div><div class="btns">${data.xhsSchedulePage?'<a class="btn" href="/xhs-publishing">小红书定时与回执</a>':''}<button class="btn" type="button" data-column-manage aria-expanded="false" aria-controls="column-manager">管理栏目</button><button class="btn" type="button" data-copy-prompt>复制 AI 接入指令</button></div></header><section id="column-manager" class="panel status-section column-manager" hidden>${columnManager(esc,data.columns)}</section><p id="status-message" class="note" role="status" aria-live="polite">${publishingHint(data)}</p><div id="status-sections">${prepareSections(esc,data)}</div></main>`;
+ return `<main class="publish-page status-page"><header class="publish-heading"><div><h1 class="h1">发布状态</h1><p class="lead">内容由 AI 提交，这里查看进度和待办。</p></div><div class="btns">${data.xhsSchedulePage?'<a class="btn" href="/xhs-publishing">小红书定时与回执</a>':''}<a class="btn" href="#/prepare?format=video">视频工程</a><button class="btn" type="button" data-column-manage aria-expanded="false" aria-controls="column-manager">管理栏目</button><button class="btn" type="button" data-copy-prompt>复制 AI 接入指令</button></div></header><section id="column-manager" class="panel status-section column-manager" hidden>${columnManager(esc,data.columns)}</section><p id="status-message" class="note" role="status" aria-live="polite">${publishingHint(data)}</p><div id="status-sections">${prepareSections(esc,data)}</div></main>`;
 }
 export function initPreparePage({esc,api,toast}) {
  const root=document.querySelector('.status-page');if(!root||initializedPages.has(root))return;
  initializedPages.add(root);
  bindXPublishControls(root,{toast,refresh:async()=>location.reload()});
- const focusRecord=()=>{const params=new URLSearchParams(location.hash.split('?')[1]||''),id=params.get('post')||params.get('record');if(!id)return;const node=[...root.querySelectorAll('[data-status-row],[data-record-id]')].find(el=>el.dataset.statusRow===id||el.dataset.recordId===id);if(node){node.scrollIntoView({block:'center'});(node.closest('[data-status-row]')||node).focus();}};
+ const focusRecord=()=>{
+   const params=new URLSearchParams(location.hash.split('?')[1]||''),id=params.get('post')||params.get('record');
+   if(!id)return;
+   const find=()=>[...root.querySelectorAll('#status-sections [data-status-row],#status-sections [data-record-id]')]
+     .find(el=>el.dataset.statusRow===id||el.dataset.recordId===id);
+   let node=find();
+   if(!node&&activeColumn!=='全部'&&lastData?.rows.some(row=>row.id===id||row.items.some(item=>item.recordId===id))){
+     activeColumn='全部';
+     root.querySelector('#status-sections').innerHTML=prepareSections(esc,lastData);
+     node=find();
+   }
+   if(node){
+     node.scrollIntoView({block:'center'});
+     (node.closest('[data-status-row]')||node).focus({preventScroll:true});
+   }else{
+     const notice=document.createElement('p');
+     notice.className='note';
+     notice.dataset.recordLinkMessage='';
+     notice.setAttribute('role','status');
+     notice.textContent='未找到链接指向的发布记录。请核对链接或切换顶部 X 账户。';
+     root.querySelector('#status-message').after(notice);
+   }
+ };
  focusRecord();
  root.addEventListener('click',async event=>{
    const panel=root.querySelector('#column-manager');

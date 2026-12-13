@@ -11,7 +11,8 @@ import { normalizePrep, prepCommand, acceptPrepResult, createPrepService, prepCa
 import { selectPublishedLink, inspectPlatform, publishedTarget, writePublishedLink,preparationTarget,writePreparationLink } from '../src/l1-inspect.mjs';
 import {browserProxyArgs} from '../src/l1-browser.mjs';
 import {planL1Action} from '../src/l1-web.mjs';
-import {confirmXPublish, editorView, fillXEditor} from '../src/x-draft-editor.mjs';
+import {editorView, fillXEditor} from '../src/x-draft-editor.mjs';
+import {xPageExpression} from '../src/x-rendered-text.mjs';
 import {chooseXQuote} from '../src/x-quote.mjs';
 
 globalThis.fetch = () => { throw new Error('offline: no network'); };
@@ -134,7 +135,7 @@ try {
     const body = {};
     const inlineEditor = { ...visible, isContentEditable:true, closest:() => null, innerText:'' };
     const document = { body, querySelectorAll: () => [editorNode, inlineEditor] };
-    const textCounter = { ...visible, closest:() => null,
+    const textCounter = { ...visible, closest:() => null, querySelector:() => null,
       getAttribute(name) { return ({role:'progressbar','aria-valuemax':'100','aria-valuenow':typed ? '8.1' : '0'})[name] ?? null; },
       parentElement:{ querySelector:selector => selector === '[data-testid="tweetButton"]' ? visible : null },
     };
@@ -144,11 +145,11 @@ try {
     const composer = { ...visible, parentElement:body, querySelectorAll(selector) {
       if (selector.startsWith('input')) return [fileInput];
       if (selector.includes('progressbar')) return typed ? [textCounter, toolbarCounter] : [textCounter];
-      if (attached && selector.includes('button[aria-label="Remove media"]')) return [visible];
+      if (attached && selector.includes('[data-testid="removeMedia"]')) return [{...visible,getAttribute:name=>name==='aria-label'?'移除媒体':null}];
       if (attached && selector.includes('attachments')) return [{ ...visible, complete:true, naturalWidth:1 }];
       return [];
     } };
-    const editorNode = { ...visible, isContentEditable:true, parentElement:composer, closest:() => composer,
+    const editorNode = { ...visible, isContentEditable:true, parentElement:composer, closest:() => composer,querySelectorAll:()=>[],
       get innerText() { return typed ? '完整正文\n第二段' : ''; },
       focus() { document.activeElement = editorNode; },
     };
@@ -160,7 +161,7 @@ try {
         if (method === 'SystemInfo.getProcessInfo') return { processInfo:[{type:'browser',id:1234}] };
         if (method === 'Target.getTargets') return {targetInfos:opened ? [old,editor] : [old]};
         if (method === 'Target.createTarget') {
-          assert.deepEqual(params,{url:editor.url,background:false}); opened = true; return {targetId:editor.targetId};
+          assert.deepEqual(params,{url:editor.url,background:false,newWindow:true}); opened = true; return {targetId:editor.targetId};
         }
         if (method === 'Target.attachToTarget') {
           assert.equal(params.targetId,editor.targetId); return {sessionId:'new-editor-session'};
@@ -196,7 +197,7 @@ try {
   assert.equal(xEnabled.start(xp.id,'execute').state,'running');
   await nextTurn();
   const xResult = xEnabled.get(xp.id);
-  assert.equal(xResult.state,'awaiting_user');
+  assert.equal(xResult.state,'awaiting_user',xResult.error);
   assert.equal(xResult.evidence.editorFilled,true);
   assert.equal(xResult.evidence.submitted,false);
   const xCallCount = xCalls.length;
@@ -243,8 +244,8 @@ try {
       if (selector.endsWith('[data-testid="User-Name"]')) return [header];
       return [];
     }, getBoundingClientRect:()=>({x:0,y:0,right:400,bottom:300})};
-    const editor = {...visible, isContentEditable:true, closest:()=>composer, innerText:''};
-    return runInNewContext('('+editorView.toString()+')(selector,fileSelector,null,"",0,evidence)', {
+    const editor = {...visible, isContentEditable:true, closest:()=>composer, querySelectorAll:()=>[], innerText:''};
+    return runInNewContext(xPageExpression(editorView,['[data-testid="tweetTextarea_0"]','input[type="file"]',null,'',0,evidence]), {
       document:{querySelectorAll:()=>[editor]},location:{href:'https://x.com/compose/post'},
       getComputedStyle:()=>({visibility:'visible'}),scrollX:0,scrollY:0,innerWidth:400,innerHeight:300,
       selector:'[data-testid="tweetTextarea_0"]',fileSelector:'input[type="file"]',evidence,
@@ -270,35 +271,6 @@ try {
   for (const cards of [[],[{id:'abc',state:'reviewing',url}],[{id:'abc',state:'published',url:null}],[{id:'abc',state:'published',url:url+'?token=not-allowed'}],[{id:'abc',state:'published',url},{id:'abc',state:'published',url}]]) assert.throws(() => selectPublishedLink('xhs',cards,{postId:'abc'}));
   assert.throws(() => selectPublishedLink('wechat',[{id:'a',state:'published',url:'https://mp.weixin.qq.com/s?mid=123'}],{postId:'a'}));
   const xCard = {id:'123',kind:'original',author:'Example',permalinkAuthor:'Example',url:'https://x.com/Example/status/123'};
-  const feedHome = 'https://x.com/home';
-  const sent = {innerText:'Your post was sent. View post', getClientRects:()=>[{}], closest:()=>null,
-    querySelectorAll:()=>[{href:xCard.url+'?s=20',getClientRects:()=>[{}]}]};
-  const evidence = {};
-  const publishStart = Date.now() - 100;
-  const receiptInput = {account:'Example',text:'完整正文',imageCount:1,startedAt:publishStart,
-    before:{links:[]},evidence,wait:async()=>{}};
-  const receipt = await confirmXPublish({...receiptInput, evaluate:async fn=>runInNewContext(
-    '('+fn.toString()+')()', {document:{querySelectorAll:()=>[sent]}, location:{href:feedHome},
-      getComputedStyle:()=>({visibility:'visible'})}),openProfile:()=>assert.fail('Already read a success link')});
-  assert.deepEqual(receipt,{url:xCard.url,source:'success-notice'});
-  assert.equal(evidence.publishPage,feedHome);
-
-  const profileCard = {...xCard,text:'完整正文',images:1,created_at:new Date(publishStart).toISOString()};
-  assert.deepEqual(await confirmXPublish({...receiptInput,
-    evaluate:async fn=>fn.name==='visibleXPosts'?[profileCard]:{page:xCard.url,links:[],sent:false},
-    openProfile:()=>assert.fail('Already verified the public post page')}),{url:xCard.url,source:'post-page'});
-  let profileCloses = 0;
-  const fallback = (cards, handle = '@Example') => confirmXPublish({...receiptInput,
-    before:{links:[xCard.url]},evaluate:async()=>({page:feedHome,sent:true,links:[xCard.url,'https://x.com/Wrong/status/123']}),
-    openProfile:async()=>({evaluate:async fn=>fn.name==='visibleXIdentity'?{handle,url:'https://x.com/Example'}:cards,
-      close:async()=>{profileCloses++;},reload:async()=>{}})});
-  assert.deepEqual(await fallback([profileCard]),{url:xCard.url,source:'account-profile'});
-  assert.equal(await fallback([profileCard],'@Wrong'),null);
-  assert.equal(await fallback([{...profileCard,images:0},{...profileCard,kind:'reply'},
-    {...profileCard,text:'完整正文…'},{...profileCard,created_at:'2026-01-01T09:00:00Z'}]),null);
-  assert.equal(await fallback([profileCard,{...profileCard,url:'https://x.com/Example/status/234'}]),null);
-  assert.equal(profileCloses,4);
-
   assert.equal(selectPublishedLink('x',[xCard],{postId:'123',account:'Example'}),xCard.url);
   assert.throws(() => selectPublishedLink('x',[{...xCard,kind:'repost'}],{postId:'123',account:'Example'}));
   assert.throws(() => selectPublishedLink('x',[{...xCard,author:'SomeoneElse'}],{postId:'123',account:'Example'}));

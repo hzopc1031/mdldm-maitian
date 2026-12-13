@@ -5,5 +5,11 @@ async function vPrepare() {
   if(params.get('format')==='video') {const {videoProjectPage,initVideoProject}=await import('/static/video-project.js');after=initVideoProject;return videoProjectPage(esc,logo);}
   const data=await api('/api/prep/status'),page=await loadPreparePage();
   after=()=>page.initPreparePage({esc,api,toast});
-  return page.preparePage(esc,data);
+  const episodeId=params.get('episode');
+  if(!episodeId)return page.preparePage(esc,data);
+  const episode=await api('/api/episode?id='+encodeURIComponent(episodeId)).catch(()=>null);
+  const source=episode
+    ? `<section class="panel"><p class="note">来自作品 <a href="#/ep/${encodeURIComponent(episode.id)}">${esc(episode.name.split(/[｜|]/)[0].trim())}</a>。可复制 AI 接入指令，让 AI 提交原稿。</p></section>`
+    : '<p class="note" role="status">未找到来源作品，仍可查看发布记录。</p>';
+  return source+page.preparePage(esc,data);
 }

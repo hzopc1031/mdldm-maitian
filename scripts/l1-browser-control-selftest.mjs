@@ -10,7 +10,8 @@ if (process.argv.includes('--child')) {
   const { withL1Browser, pause } = await import('../src/l1-browser.mjs');
   const { reportL1Progress } = await import('../src/l1-progress.mjs');
   try {
-    await withL1Browser({xHandle:'PeanutPair'},async page=>{
+    const config=process.argv.includes('--managed')?{xHandle:'WorkDemo',_xAccountRoute:{id:'x-ffffffffffffffffffffffff',port:9499}}:{xHandle:'PeanutPair'};
+    await withL1Browser(config,async page=>{
       await page.bringToFront();
       reportL1Progress('waiting_login',10000);
       for(;;) { await page.evaluate(()=>location.href==='about:blank'); await pause(100,150); }
@@ -20,7 +21,7 @@ if (process.argv.includes('--child')) {
   }
 } else {
   const home=fs.mkdtempSync(path.join(os.tmpdir(),'l1-browser-control-'));
-  const child=spawn(process.execPath,[fileURLToPath(import.meta.url),'--child'],{
+  const child=spawn(process.execPath,[fileURLToPath(import.meta.url),'--child',...(process.argv.includes('--managed')?['--managed']:[])],{
     cwd:home,env:{...process.env,MAITIAN_HOME:home},windowsHide:true,stdio:['ignore','pipe','pipe','ipc'],
   });
   const stages=[];let output='';

@@ -6,6 +6,7 @@ import {accountId,xAccountConfig} from './x-accounts.mjs';
 import {l1Account} from './l1-account.mjs';
 import {validateEdition} from './platform-rules.mjs';
 import {redactL1} from './l1-web.mjs';
+import {prepColumn,readPrepColumns} from './prep-columns.mjs';
 
 export const COMMENT_STATES=['queued','paused','running','sent','failed','unknown','cancelled'];
 const fail=(code,message)=>{throw Object.assign(Error(message),{code});};
@@ -16,7 +17,7 @@ export function commentUrl(value){
  return {url:`https://x.com/${m[1].toLowerCase()}/status/${m[2]}`,handle:m[1].toLowerCase(),id:m[2]};
 }
 export function normalizeComment(input,config,db){
- if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['platform','accountId','rootUrl','targetUrl','content','requestId'].includes(k))||input.platform!=='x')fail('INVALID_INPUT','仅接受X账户、原帖、直接回复对象、正文和任务编号，不接受命令/凭据/submit');
+ if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['platform','accountId','rootUrl','targetUrl','content','requestId','column'].includes(k))||input.platform!=='x')fail('INVALID_INPUT','仅接受X账户、原帖、直接回复对象、正文、栏目和任务编号，不接受命令、凭据或submit');
  if(typeof input.accountId!=='string')fail('INVALID_INPUT','必须明确选择已登录账户');
  accountId(input.accountId);const scoped=xAccountConfig(config,input.accountId,db),account=l1Account(scoped,'x');
  if(typeof input.content!=='string'||input.content.length>100000||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(input.content))fail('INVALID_INPUT','评论须为纯文字，不含控制字符');
@@ -31,6 +32,12 @@ export function createCommentService({db,config,home,canUseAccount=()=>false,isE
  db.exec(`CREATE TABLE IF NOT EXISTS comment_jobs(id TEXT PRIMARY KEY,semantic_key TEXT UNIQUE NOT NULL,state TEXT NOT NULL,record TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS comment_requests(account_id TEXT NOT NULL,request_id TEXT NOT NULL,job_id TEXT NOT NULL,payload_hash TEXT NOT NULL,actor TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(account_id,request_id));`);
  const at=()=>clock().toISOString();
+ const columns=()=>readPrepColumns(db);
+ const resolveColumn=value=>{
+  const available=columns(),name=prepColumn(value,available);
+  return available.find(c=>c.name===name).id;
+ };
+ const present=(record,available=columns())=>({...record,column:available.find(c=>c.id===record.columnId)?.name??null});
  const save=r=>db.prepare('UPDATE comment_jobs SET state=?,record=? WHERE id=?').run(r.state,JSON.stringify(r),r.id);
  const get=id=>{if(typeof id!=='string'||! /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(id))fail('INVALID_INPUT','评论记录ID无效');const row=db.prepare('SELECT record FROM comment_jobs WHERE id=?').get(id);if(!row)fail('NOT_FOUND','评论任务不存在');return JSON.parse(row.record);};
  // A restart is never permission to send yesterday's queue or retry a possible submission.
@@ -83,33 +90,46 @@ export function createCommentService({db,config,home,canUseAccount=()=>false,isE
  }
  function enqueue(input,caller){
   const actor=normalizePrepAgent(caller),data=normalizeComment(input,config,db);
-  const payloadHash=hash({...data,requestId:undefined}),semantic=hash([data.account.toLowerCase(),data.target.id,data.content]);
+  const semantic=hash([data.account.toLowerCase(),data.target.id,data.content]);
   db.exec('BEGIN IMMEDIATE');let r,fresh=false;
   try{
+   const columnId=input.column===undefined?undefined:resolveColumn(input.column);
+   const payloadHash=hash({...data,requestId:undefined,columnId});
    const alias=db.prepare('SELECT * FROM comment_requests WHERE account_id=? AND request_id=?').get(data.accountId,data.requestId);
    if(alias){if(alias.payload_hash!==payloadHash)fail('IDEMPOTENCY_CONFLICT','同一requestId已提交不同评论，不能覆盖');r=get(alias.job_id);}
    else{
     const existing=db.prepare('SELECT record FROM comment_jobs WHERE semantic_key=?').get(semantic);
-    if(existing){r=JSON.parse(existing.record);if(r.payloadHash!==payloadHash)fail('IDEMPOTENCY_CONFLICT',`同一账号/目标/正文已有记录${r.id}，请核对原帖关系`);}
+    if(existing){r=JSON.parse(existing.record);if(r.payloadHash!==payloadHash)fail('IDEMPOTENCY_CONFLICT',`同一账号/目标/正文已有记录${r.id}，请核对原帖和栏目`);}
     else{
-     r={...data,id:crypto.randomUUID(),payloadHash,state:'queued',actor,actorAttribution:'caller_reported',createdAt:at(),updatedAt:at(),mayHaveSent:false};preflight(r);
+     if(!columnId)fail('COLUMN_REQUIRED','新评论需要从评论契约中选择栏目');
+     r={...data,columnId,id:crypto.randomUUID(),payloadHash,state:'queued',actor,actorAttribution:'caller_reported',createdAt:at(),updatedAt:at(),mayHaveSent:false};preflight(r);
      db.prepare('INSERT INTO comment_jobs VALUES (?,?,?,?)').run(r.id,semantic,r.state,JSON.stringify(r));fresh=true;
     }
     db.prepare('INSERT INTO comment_requests VALUES (?,?,?,?,?,?)').run(data.accountId,data.requestId,r.id,payloadHash,JSON.stringify(actor),at());
    }
    db.exec('COMMIT');
   }catch(error){db.exec('ROLLBACK');throw error;}
-  if(fresh)queueMicrotask(()=>void drain());return {...r,deduplicated:!fresh};
+  if(fresh)queueMicrotask(()=>void drain());return present({...r,deduplicated:!fresh});
+ }
+ function setColumn(id,value){
+  if(busy())fail('BUSY','评论正在执行或核验，请完成后再修改栏目');
+  const record=get(id),columnId=resolveColumn(value);
+  if(record.columnId!==columnId){
+   record.columnId=columnId;
+   record.columnUpdatedAt=at();
+   save(record);
+  }
+  return present(record);
  }
  function resume(id,caller){
   const actor=normalizePrepAgent(caller),r=get(id);
   if(!['paused','failed'].includes(r.state)||r.mayHaveSent||r.submissionIntentAt)fail('REPEAT_BLOCKED','只能恢复尚未发送的原任务；未知/已发送结果禁止重跑');
-  preflight(r);r.state='queued';delete r.error;delete r.code;r.resumedBy=actor;r.updatedAt=at();save(r);queueMicrotask(()=>void drain());return r;
+  preflight(r);r.state='queued';delete r.error;delete r.code;r.resumedBy=actor;r.updatedAt=at();save(r);queueMicrotask(()=>void drain());return present(r);
  }
- function cancel(id){const r=get(id);if(!['queued','paused'].includes(r.state))fail('REPEAT_BLOCKED','只能取消尚未开始的任务，不能撤销已发送或未知结果');r.state='cancelled';r.updatedAt=at();save(r);return r;}
+ function cancel(id){const r=get(id);if(!['queued','paused'].includes(r.state))fail('REPEAT_BLOCKED','只能取消尚未开始的任务，不能撤销已发送或未知结果');r.state='cancelled';r.updatedAt=at();save(r);return present(r);}
  async function verifyExisting(id,value,caller){
   const actor=normalizePrepAgent(caller),candidate=commentUrl(value),r=get(id);
-  if(r.state==='sent'&&r.url===candidate.url)return r;
+  if(r.state==='sent'&&r.url===candidate.url)return present(r);
   if(r.state!=='unknown'||!r.submissionIntentAt||!r.mayHaveSent)fail('REPEAT_BLOCKED','只读补验仅接受有提交意图的unknown原记录');
   if(candidate.handle!==r.account.toLowerCase()||[r.root.id,r.target.id].includes(candidate.id))fail('INVALID_INPUT','核验链接须为本账号新评论');
   if(busy()||isExternalBusy())fail('BUSY','另有平台操作正在进行，请稍后只读核验');
@@ -123,13 +143,18 @@ export function createCommentService({db,config,home,canUseAccount=()=>false,isE
    markSent(r,receipt,url);r.reconciledAt=at();
   }catch(error){r.verificationChecks=[...(r.verificationChecks||[]),{startedAt,finishedAt:at(),actor,url:candidate.url,verified:false,error:clean(error)}];r.updatedAt=at();}
   finally{try{save(r);}finally{pumping=false;}}
-  return r;
+  return present(r);
  }
- function list({accountId:filter,state,limit=50,offset=0}={}){
+ function list({accountId:filter,state,columnId,limit=50,offset=0}={}){
   if(filter!==undefined)accountId(filter);if(state&&!COMMENT_STATES.includes(state))fail('INVALID_INPUT','未知评论状态');
   if(!Number.isInteger(limit)||limit<1||limit>200||!Number.isInteger(offset)||offset<0||offset>100000)fail('INVALID_INPUT','分页参数无效');
-  const rows=db.prepare('SELECT record FROM comment_jobs ORDER BY rowid DESC').all().map(row=>JSON.parse(row.record)).filter(r=>!filter||r.accountId===filter),filtered=rows.filter(r=>!state||r.state===state);
-  return {records:filtered.slice(offset,offset+limit),total:filtered.length,limit,offset,counts:Object.fromEntries(COMMENT_STATES.map(s=>[s,rows.filter(r=>r.state===s).length]))};
+  const available=columns();
+  if(columnId&&columnId!=='unassigned'&&!available.some(c=>c.id===columnId))fail('INVALID_INPUT','未知评论栏目');
+  const rows=db.prepare('SELECT record FROM comment_jobs ORDER BY rowid DESC').all()
+    .map(row=>JSON.parse(row.record))
+    .filter(r=>(!filter||r.accountId===filter)&&(!columnId||(columnId==='unassigned'?!r.columnId:r.columnId===columnId)));
+  const filtered=rows.filter(r=>!state||r.state===state);
+  return {records:filtered.slice(offset,offset+limit).map(r=>present(r,available)),columns:available,total:filtered.length,limit,offset,counts:Object.fromEntries(COMMENT_STATES.map(s=>[s,rows.filter(r=>r.state===s).length]))};
  }
- return {enqueue,resume,cancel,verify:verifyExisting,get,list,drain,busy};
+ return {enqueue,resume,cancel,verify:verifyExisting,get:id=>present(get(id)),list,columns,setColumn,drain,busy};
 }

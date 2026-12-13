@@ -82,6 +82,9 @@ try {
   assert.equal(read(dom.visibleWechatFollowers, hidden), null);
   const ambiguousFans = doc(); ambiguousFans.children.push(metric('总粉丝数', '999'));
   assert.equal(read(dom.visibleWechatFollowers, ambiguousFans), null);
+  const homeTotals=el('document',{},'',[el('div',{},'',[el('span',{},'37'),
+    el('a',{class:'weui-desktop-user_num'},'', [el('strong',{},'总用户数'), el('strong',{},'17')])])]);
+  assert.equal(dom.wechatNumber(read(dom.visibleWechatFollowers,homeTotals)),17);
   const cards = read(dom.visibleWechatArticles, base);
   assert.equal(read(dom.visibleWechatArticles, doc([article('exact','2026年11月17日 9:05')]))[0].publishedAt,'2026-11-17T09:05:00+08:00');
   assert.equal(read(dom.visibleWechatArticles, doc([article('day','2026-11-17')]))[0].publishedAt,null);
@@ -101,6 +104,32 @@ try {
   assert.equal(read(dom.clickWechatSection, base, 'followers'), true);
   assert.equal(read(dom.clickWechatSection, base, 'publish'), false);
   assert.equal(read(dom.advanceWechatArticles, base), 'end');
+  const reportLink=el('a',{class:'weui-desktop-menu__link menu_report'},'',[
+    el('span',{class:'weui-desktop-menu__name'},'发表记录'),
+  ]);
+  assert.equal(read(dom.clickWechatSection,el('document',{},'',[reportLink]),'posts'),true);
+  assert.equal(reportLink.clicked,true);
+  const competing=el('a',{},'发表记录');
+  reportLink.clicked=false;
+  assert.equal(read(dom.clickWechatSection,el('document',{},'',[reportLink,competing]),'posts'),false);
+  assert.equal(reportLink.clicked,false);
+  const card=article('sameGroup','',{}), unrelated=article('separateGroup','',{});
+  const datedGroup=el('div',{class:'weui-desktop-mass__content'},'',[
+    el('div',{class:'publish_hover_content'},'',[card,el('div',{class:'weui-desktop-mass__time'},'12月31日')]),
+  ]);
+  const scopedDates=read(dom.visibleWechatArticles,doc([datedGroup,unrelated]),'2027-01-01');
+  assert.equal(scopedDates.find(c=>c.id==='sameGroup').date,'2026-12-31');
+  assert.equal(scopedDates.find(c=>c.id==='sameGroup').publishedAt,null);
+  assert.equal(scopedDates.find(c=>c.id==='separateGroup').date,null);
+  const weekdayGroup=el('div',{class:'weui-desktop-mass__content'},'',[
+    article('weekday','',{}),el('div',{class:'weui-desktop-mass__time'},'星期二 11:34'),
+  ]);
+  const weekday=read(dom.visibleWechatArticles,doc([weekdayGroup]),'2026-11-29')[0];
+  assert.equal(weekday.date,'2026-11-24');
+  assert.equal(weekday.publishedAt,'2026-11-24T11:34:00+08:00');
+  const pageNumbers=el('document',{},'',[el('a',{class:'weui-desktop-pagination__num'},'5'),
+    el('span',{class:'weui-desktop-pagination__num weui-desktop-pagination__num_current'},'6')]);
+  assert.equal(read(dom.advanceWechatArticles,pageNumbers),'end');
   log('PASS 真实 DOM 函数：身份/隐藏和歧义粉丝/数值单位/明确0/缺项NULL；标签配对；安全文章ID与URL；只读菜单。');
   let writes = 0, closes = 0, waits = 0;
   const wait = async () => { waits++; };
@@ -121,10 +150,12 @@ try {
   const unconfigured = await collectWechat({}, '2026-11-17', { ...options, persist: async value => value });
   assert.equal(unconfigured.account, 'TestAccount');
   assert.equal(observation.posts[0].favorites, null); assert.equal(observation.source, 'wechat-visible-dom'); assert.ok(waits > 0);
-  let identityReads = 0;
+  let reachedEnd = false;
   await assert.rejects(collectWechat(config, '2026-11-17', { ...options, withBrowser: async (_c, fn) => fn({ goto: async () => {}, evaluate: async (fn, ...args) => {
-    if (fn === dom.visibleWechatIdentity && ++identityReads >= 4) return { names: ['Wrong'], trustedOrigin: true };
-    return read(fn, base, ...args);
+    if (fn === dom.visibleWechatIdentity && reachedEnd) return { names: ['Wrong'], trustedOrigin: true };
+    const result=read(fn, base, ...args);
+    if(fn===dom.advanceWechatArticles && result==='end')reachedEnd=true;
+    return result;
   } }) }), /不符/);
   assert.equal(writes, 1);
   const pages = [doc([article('pinned', '2026-01-01'), article('page1')]), doc([article('page2')])];
@@ -210,7 +241,7 @@ try {
       assert.equal(response.status, 200, response.body); assert.match(response.body, /wechat/); JSON.parse(response.body);
     }
   } finally { await new Promise(resolve => server.close(resolve)); }
-  const ui = vm.createContext({ document: { createElement: () => ({ style: {} }), addEventListener() {} }, URLSearchParams });
+  const ui = vm.createContext({ addEventListener() {}, document: { createElement: () => ({ style: {} }), addEventListener() {} }, URLSearchParams });
   vm.runInContext(fs.readFileSync(path.join(root, 'src/web/x-account-context.js'), 'utf8'), ui);
   vm.runInContext(fs.readFileSync(path.join(root, 'src/web/mt.js'), 'utf8'), ui);
   assert.equal(vm.runInContext("PN.wechat === '公众号' && PL.indexOf('wechat') === PL.indexOf('xhs') + 1", ui), true);
@@ -235,6 +266,12 @@ finally { store?.db.close(); fs.writeFileSync(path.join(root, '_l1-selftest-wech
 async function browserChild() {
   const scenario = process.argv[3], state = { launches: 0, browserCloses: 0, kills: 0, exited: false };
   const child = new EventEmitter(); child.pid = 12345;
+  child.kill = signal => {
+    assert.equal(signal, 'SIGTERM');
+    state.kills++;
+    state.exited = true;
+    child.emit('exit', 0);
+  };
   let launchArgs;
   const nativeTimeout = globalThis.setTimeout;
   globalThis.setTimeout = (fn, ms, ...args) => nativeTimeout(fn, Math.min(ms, 5), ...args);
@@ -261,7 +298,7 @@ async function browserChild() {
   }, load(url, context, next) {
     if (url === 'l1-fake:fs') return { format: 'module', shortCircuit: true, source: 'export default globalThis.__browserFake.fs;' };
     if (url === 'l1-fake:net') return { format: 'module', shortCircuit: true, source: 'export default globalThis.__browserFake.net;' };
-    if (url === 'l1-fake:child_process') return { format: 'module', shortCircuit: true, source: 'export const spawn = globalThis.__browserFake.spawn;' };
+    if (url === 'l1-fake:child_process') return { format: 'module', shortCircuit: true, source: 'export const spawn = globalThis.__browserFake.spawn; export function execFileSync(){throw Error("unexpected external command");}' };
     return next(url, context);
   } });
   globalThis.fetch = async url => { assert.equal(url, 'http://127.0.0.1:9342/json/version'); return { ok: true, json: async () => ({ webSocketDebuggerUrl: 'ws://127.0.0.1:9342/devtools/browser/fake' }) }; };

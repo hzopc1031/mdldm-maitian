@@ -10,6 +10,8 @@
 
 建稿（`type:create`）必须同时带 `column`、`scheduledAt`、`actor` 三项：栏目由平台定义，AI读取当次契约的 `columns` 后按内容主旨精确选择其中一个name，不允许未定义名称；定时时间是带时区的 ISO 时间且必须晚于当前时间；AI 来源上报 `runtime` 与会话编号。定时只记录计划发布时间，供状态页展示，**不会自动填写或发布**。`note`（备注）可选，最多 500 字、可换行，只本地保存并显示在状态页。建稿后可用 `type:meta` 单独改栏目、定时或备注。
 
+新 X 原稿检查若与既有准备记录内容重复，返回 `409 DUPLICATE_CONTENT`，本稿未提交。旧稿件若曾错误关联较早的准备记录，稿件视图返回 `failed`、`record.evidence.submitted:false` 和 `record.duplicateOf`。较早准备记录在它自己的接口中保留原回执。
+
 2026-11-27 X多账户：contract.xAccounts为全部账户，xPublishAccounts只含已确认登录账户。发布页每份可执行原稿提供必选下拉框及「存X草稿」「发布到X」；未登录账号不能选，空选择不能提交。原稿未创建X准备记录前，可用`type:select-x-account,id,accountId`显式选目标；已有准备记录目标固定。`type:fill,platform:x`必须额外传`accountId`，后台再次校验登录状态及目标一致性，再由浏览器核验实际可见账号；不传不默认到原账户。建稿及旧交稿缺省账户仍兼容default，本条优先于旧的X执行例子。
 
 栏目初始为AI热点新闻、AI实战详解、AI工具分享。工具分享包含GitHub项目、Skill、工具和插件介绍；完整教程及排错过程归实战。栏目保存到本地publish_columns表，页面可新建、修改名称/说明，改名同步所有相关记录，重启后保持；未来名单以接口为准，不写死三项。旧单平台交稿也读取动态名单。历史两栏目整理见[前次记录](columns-20261124.md)。
@@ -26,7 +28,7 @@
 
 | 方法与路径 | 用途 |
 | --- | --- |
-| GET `/api/prep/contract` | 契约 v4，`submit:true`、`publishPlatforms:["x","xhs"]`、`fillModes:["fill","draft","publish"]`、`requiredCreate:["column","scheduledAt","actor"]`、`noteLimit:500` |
+| GET `/api/prep/contract` | 契约 v4，`submit:true`、`publishPlatforms:["x","xhs"]`、`fillModes:["draft","publish"]`、`requiredCreate:["column","scheduledAt","actor"]`、`requiredXFill:["accountId"]`、`noteLimit:500` |
 | GET `/api/prep/ai-prompt` | 返回可直接粘贴给外部 AI 的接入指令纯文本；内容来自 docs/ai-publish-prompt.md，发布状态页同源展示 |
 | POST `/api/prep/posts`，`type:create,input:{...},column,scheduledAt,actor[,note]` | 建一份原稿及平台版本；前三项必填，备注可选 |
 | POST 同上，`type:meta,id,column?,scheduledAt?,note?` | 只改栏目、计划时间或备注，至少带一项；不动稿件正文 |
@@ -35,7 +37,7 @@
 | GET `/api/prep/posts` | 最近50份原稿及状态；不是全历史分页接口 |
 | POST `/api/prep/posts`，`type:update,id,platform,input:{...}` | 修改完整平台版本；platform 为 master 时只改原稿，不覆盖已编辑版本 |
 | POST 同上，`type:check,id,platform` | 共用规则检查；合格后建关联准备任务，并调用本地 skill 离线检查（X仅规则检查） |
-| POST 同上，`type:fill,id,platform[,mode:"fill"\|"draft"]` | 小红书/X 填写留窗或只存草稿；公众号仅存草稿；必须先检查成功 |
+| POST 同上，`type:fill,id,platform,mode:"draft"\|"publish"` | 必须先检查成功，X还须传已登录且与原稿目标一致的 `accountId`。直接发布仅限X、小红书，公众号只存草稿 |
 | GET `/api/prep/posts/bundle?id=ID` | X ZIP：全文、按顺序编号的全部配图、manifest；不含本机绝对路径 |
 | GET `/api/prep/posts/asset?id=ID&platform=x&index=0` | 本篇有序图片；index=cover 为封面，platform 可为 master |
 | POST `/api/prep/image?name=test.png` | 原始图片二进制入本地素材库，返回 path、sha256；不上传平台 |
@@ -52,7 +54,9 @@
 
 ## 只存草稿（mode:draft）
 
-`fill` 可带 `mode:"draft"`，表示只把稿件存进平台草稿箱、不发布：
+`fill` 使用 `mode:"draft"` 时，只把稿件存进平台草稿箱。X 保存后会在独立窗口按唯一全文或明确截断的长文预览定位原稿，再重开核对完整正文和已载入附件。发布核验会尝试展开同一原帖详情，仅将实际目标与原稿完全相同的短链接还原后比对全文。无法确认时返回 `unknown`，`evidence.verificationCheck` 保留已读取的失配项。
+
+X 若在填写前发现该账户已有编辑页，返回 `state:"failed"`、`code:"X_EDITOR_OCCUPIED"` 和 `evidence.submitted:false`。此时没有创建本轮编辑页或发送内容。保存和发布完成后均清理本轮创建的页面，原有窗口保留。回执中 `evidence.editorClosed` 和 `evidence.readerClosed` 记录对应页面是否关闭。关闭未确认时回执同时记录清理错误，原平台核验结果仍有效。
 
 | 平台 | 草稿 | 说明 |
 | --- | --- | --- |
@@ -179,3 +183,15 @@ request.json 的建稿例子（`column`、`scheduledAt`、`actor` 三项必填�
 ### 本机 AI 三选一存 X 草稿
 
 Mac 的 18787 实例可复用 [仅存 X 草稿入口](x-agent-draft.md)。本入口默认只读预检；真实存草稿显式要求账号并固定 draft，不触发公开发布或调度。
+
+## 2026-11-28 X发布回执补正
+
+单次点击Post后，不以首页/编辑器消失或成功提示代替公开发布证据。优先读取成功toast的真实View链接，无链接时在本账号可见主页查候选，再用独立只读标签核全文、作者、图片数、发布时间及实际详情链接。长帖预览仅供定位，详情完整一致才成功。提交意图/反馈/候选持续保存；收到发送提示但无法核对公开帖子仍unknown，显示“已收到平台发送提示，公开结果未核实”，不得重发。用户已删除原帖的报告仅留历史，不制造当前公开回执。
+
+原午摊8ed6794f-8133-48d5-bf60-fde7a7eb365c已由本人删除，原unknown和一次提交历史保持。本轮没有实发；7项回归和真实隔离DOM通过，正式3292→20352、备份及25表保持见../../evidence/x-publication-receipt-20261128/执行记录.md。
+
+## 2026-11-28 Emoji公开正文核验补正
+
+X会把🤝等emoji渲染成正文内IMG，innerText/textContent均不会包含其alt。现在发表回执、可见作品和评论/编辑器共用renderedXText读取可见emoji alt与原文字/换行，DOM序列化统一携带该依赖；不删预期emoji、不放宽全文/作者/时间/图片/回复关系校验。
+
+当前原午摊0f0d4bd9-34b8-4e92-8254-7d12fae4ab92已沿真实公开链接只读补验published，原评论ee8460b7-384e-4792-ba36-0b8772ae47aa已通过正式verify补验sent；原单次提交和来源保持，本轮没有发送。上一条本人已删稿不改。13回归、真实隔离DOM及两条真实内容验收、20352→9228空闲重启与审计见../../evidence/x-publication-dom-20261128/执行记录.md。

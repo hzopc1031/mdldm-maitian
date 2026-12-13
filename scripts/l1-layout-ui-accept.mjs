@@ -34,7 +34,9 @@ try {
     assert.equal(geometry.width,width);assert.ok(geometry.scroll<=geometry.client+1,JSON.stringify({page,geometry}));
     if(stage==='after'){
       const nav=await js('[...document.querySelectorAll(".nav a")].map(a=>({text:a.innerText,current:a.getAttribute("aria-current"),left:a.getBoundingClientRect().left,right:a.getBoundingClientRect().right}))');
-      assert.deepEqual(nav.map(n=>n.text),['总览','发布','数据统计','发布日历','作品库','账号与采集']);
+      const expected=['总览','发布','评论','数据统计','发布日历','作品库','账号与采集','项目调度台'];
+      if(await js('!!O.siteOn'))expected.splice(4,0,'站点转化');
+      assert.deepEqual(nav.map(n=>n.text),expected);
       assert.equal(nav.filter(n=>n.current==='page').length,1);
       assert.ok(nav.every(n=>n.left>=0&&n.right<=width));
     }
@@ -48,7 +50,7 @@ try {
       await send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath});
       await send('Emulation.setDeviceMetricsOverride',{width,height:1100,deviceScaleFactor:1,mobile:width===390},sessionId);
       await send('Page.navigate',{url:base+'/p#/prepare'},sessionId);
-      await wait('!!document.querySelector(".prep-composer")');
+      await wait('!!document.querySelector(".status-page")');
       await js(`document.querySelector('a[href="#/prepare?format=video"]').click()`);
       await wait('!!document.querySelector("#video-project")');
       await js(`(() => {
@@ -151,38 +153,14 @@ try {
       await send('Page.navigate',{url:base+route},sessionId);await wait(ready);await delay(1300);await capture(width,page);
       if(stage==='after'&&page==='home') {
         await js('document.querySelector(".nav-publish").click()');
-        await wait('!!document.querySelector(".prep-composer")');
+        await wait('!!document.querySelector(".status-page")');
         assert.equal(await js('document.querySelector(".nav-publish").getAttribute("aria-current")'),'page');
-        assert.equal(await js('document.querySelectorAll("[name=target]:checked").length'),0);
-        await capture(width,'publish-source');
-        await js(`(()=>{const f=document.querySelector('#prep-form');f.elements.sourceTitle.value='一稿多发预览';f.elements.sourceContent.value='这是通用原稿。';f.querySelector('[name=target][value=x]').click();})()`);
-        assert.equal(await js('document.querySelector("#prep-preview-content").innerText'),'这是通用原稿。');
-        await capture(width,'publish-x');
-        await js(`(()=>{const f=document.querySelector('#prep-form');f.querySelector('[name=target][value=xhs]').click();const files=new DataTransfer();files.items.add(new File([Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR0sAAAAASUVORK5CYII='),c=>c.charCodeAt(0))],'preview.png',{type:'image/png'}));const input=f.querySelector('#prep-files-xhs');input.files=files.files;input.dispatchEvent(new Event('change',{bubbles:true}));const text=f.querySelector('[data-edition=xhs] [data-draft-content]');text.value='这是小红书单独编辑的文案。';text.dispatchEvent(new Event('input',{bubbles:true}));})()`);
-        assert.ok(await js('document.querySelector("[data-edition=xhs] [data-media-limit]").innerText.includes("第一张为首图") && document.querySelectorAll("[data-edition=xhs] .prep-thumbnails img").length===1'));
-        assert.equal(await js('document.querySelector("#prep-preview-content").innerText'),'这是小红书单独编辑的文案。');
-        await capture(width,'publish-xhs');
-        await js(`(()=>{const f=document.querySelector('#prep-form');f.querySelector('[name=target][value=wechat]').click();const caption=f.querySelector('[data-draft-caption]');caption.value='文章摘要预览';caption.dispatchEvent(new Event('input',{bubbles:true}));})()`);
-        assert.equal(await js('document.querySelector("#prep-preview-extra").innerText'),'文章摘要预览');
-        assert.ok(await js('document.querySelector("[data-edition=xhs]").hidden && !document.querySelector("[data-edition=wechat]").hidden && document.querySelectorAll("[name=target]:checked").length===3'));
-        assert.equal(await js('document.querySelector("#prep-preview-content").innerText'),'这是通用原稿。');
-        await capture(width,'publish-wechat');
-        await js('document.querySelector("[data-prep-edition=xhs]").click()');
-        assert.equal(await js('document.querySelector("#prep-preview-content").innerText'),'这是小红书单独编辑的文案。');
-        await js('document.querySelector("[data-edition=xhs] [data-use-source]").click()');
-        assert.equal(await js('document.querySelector("#prep-preview-content").innerText'),'这是通用原稿。');
-        await js('document.querySelector("[data-prep-edition=wechat]").click()');
-        if(width===390) {
-          await js('document.querySelector("[data-prep-preview]").click()');
-          assert.equal(await js('document.activeElement.classList.contains("prep-preview")'),true);
-          await capture(width,'publish-preview');
-        }
-        await js('document.querySelector("[data-prep-history]").click()');
-        assert.equal(await js('document.activeElement.id'),'prep-history');
-        if (await js('!!document.querySelector(".prep-record-origin")')) {
-          await js('document.querySelector("#prep-history").scrollIntoView({block:"start"})');
-          await capture(width,'publish-project-records');
-        }
+        assert.ok(await js('!!document.querySelector("#status-records-heading") && !!document.querySelector("[data-copy-prompt]")'));
+        await js('document.querySelector("[data-column-manage]").click()');
+        assert.equal(await js('document.querySelector("#column-manager").hidden'),false);
+        await capture(width,'publish-columns');
+        await js('document.querySelector("[data-column-close]").click()');
+        assert.equal(await js('document.querySelector("#column-manager").hidden'),true);
         await send('Page.navigate',{url:base+'/'},sessionId);await wait('!!document.querySelector("[data-platform-management]")');
         assert.equal(await js('document.querySelectorAll(".platform-option, [data-platform-toggle]").length'),0);
         assert.equal(await js('document.querySelector("[data-platform-management]").getAttribute("href")'),'/p#/system/platforms');

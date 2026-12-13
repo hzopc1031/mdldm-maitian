@@ -70,10 +70,10 @@ db.prepare('INSERT INTO meta (key,value) VALUES (?,?)').run('doctorDay', 'legacy
 db.prepare('INSERT INTO meta (key,value) VALUES (?,?)').run('login:channels', 'ok');
 const server = http.createServer((req, res) => handle(req, res).catch(error => { res.writeHead(500); res.end(error.message); }));
 server.listen(0, '127.0.0.1'); await once(server, 'listening');
-function request(route, { action, auth = true, headers = {}, raw } = {}) {
+function request(route, { action, auth = true, headers = {}, raw, method = action !== undefined || raw !== undefined ? 'POST' : 'GET' } = {}) {
   return new Promise((resolve, reject) => {
     const req = http.request({ host: '127.0.0.1', port: server.address().port, path: route,
-      method: action !== undefined || raw !== undefined ? 'POST' : 'GET',
+      method,
       headers: { ...(auth ? { 'x-maitian-key': key } : {}), 'content-type': 'application/json', ...headers } }, res => {
       let body = ''; res.setEncoding('utf8'); res.on('data', data => body += data);
       res.on('end', () => resolve({ code: res.statusCode, headers:res.headers, body, json: () => JSON.parse(body) }));
@@ -100,7 +100,7 @@ try {
   for (const [platform, port] of Object.entries({ x: 9341, xhs: 9340, wechat: 9342 })) {
     assert.equal(health.platforms[platform].port, port);
     assert.equal(health.platforms[platform].profile, path.join(folder, `chrome-profile-l1-${platform}`));
-    assert.deepEqual(planL1Action({ type: 'login', platform }), [`--login-${platform}`, '--wait-login']);
+    assert.deepEqual(planL1Action({ type: 'login', platform }), [`--login-${platform}`, '--wait-login',...(platform==='x'?['--manual-login']:[])]);
     for (const type of ['login', 'collect']) {
       const action = { type, platform, ...(type === 'collect' ? { date: '2026-11-17' } : {}) };
       assert.equal((await post(action)).code, 200);
@@ -123,6 +123,15 @@ try {
       if(type==='login') {
         assert.equal((await post({type:'show-login',platform})).code,200);
         assert.deepEqual(child.sent.at(-1),{type:'l1:show-window'});
+        if(platform==='x'){
+          assert.equal((await post({type:'confirm-login',platform})).code,409);
+          child.emit('message',{type:'l1:progress',stage:'native_login'});
+          assert.equal((await post({type:'confirm-login',platform})).code,200);assert.deepEqual(child.sent.at(-1),{type:'l1:confirm-login'});
+          child.emit('message',{type:'l1:progress',stage:'login_notice',message:'抱歉，目前不允许你登录。'});
+          const feedback=(await request('/api/l1/status')).json().platforms.x.loginNotice;
+          assert.equal(feedback.message,'抱歉，目前不允许你登录。');assert.equal(feedback.attemptStartedAt,running.platforms.x.last.startedAt);
+          assert.equal((await request('/api/l1/status')).json().platforms.x.state,'running','notice never completes or retries login');
+        }
       }
       child.stdout.emit('data', 'some key=offline-'); child.stdout.emit('data', 'test-key\n');
       child.stderr.emit('data', 'https://mp.weixin.qq.com/cgi-bin/home?token=secret-query#fragment\nCookie: session=secret-cookie\n');
@@ -157,7 +166,13 @@ try {
   assert.equal((await post({type:'confirm-login',...manualTarget})).code,200);
   assert.deepEqual(manualChild.sent.at(-1),{type:'l1:confirm-login'});
   manualChild.emit('close',1);
-  db.prepare('DELETE FROM x_accounts WHERE id=?').run(manual.id);
+  const removeAccount=(id,origin)=>request('/api/l1/x-accounts',{method:'DELETE',action:{id},
+    headers:{origin,'content-length':Buffer.byteLength(JSON.stringify({id}))}});
+  const localOrigin='http://127.0.0.1:'+server.address().port;
+  assert.equal((await removeAccount(manual.id,'https://other.invalid')).code,403);
+  assert.equal((await removeAccount('default',localOrigin)).code,400);
+  assert.equal((await removeAccount(manual.id,localOrigin)).code,200);
+  assert.equal(db.prepare('SELECT id FROM x_accounts WHERE id=?').get(manual.id),undefined);
   // The QR page is explicit logout evidence; a window/read failure alone is not.
   await post({type:'login',platform:'wechat'});
   const qrChild=children.at(-1).child;
@@ -173,6 +188,37 @@ try {
   confirmedChild.emit('message',{type:'l1:progress',stage:'identity_confirmed'});
   assert.equal((await request('/api/l1/status')).json().platforms.wechat.loginStatus.state,'logged_in','Expose confirmation before closing the window');
   confirmedChild.emit('close',0);
+  const checkedWechat=(await request('/api/l1/status')).json().platforms.wechat.identity;
+  await post({type:'collect',platform:'wechat'});
+  const unconfirmedChild=children.at(-1).child;
+  unconfirmedChild.emit('message',{type:'l1:progress',stage:'identity_unconfirmed'});
+  unconfirmedChild.stderr.emit('data','核验未通过');
+  unconfirmedChild.emit('close',1);
+  const currentWechat=(await request('/api/l1/status')).json().platforms.wechat;
+  assert.equal(currentWechat.loginStatus.state,'unknown');
+  assert.equal(currentWechat.identity.confirmedAt,checkedWechat.confirmedAt);
+  assert.equal(currentWechat.last.error,'核验未通过');
+  await post({type:'login',platform:'wechat'});
+  const recoveredChild=children.at(-1).child;
+  recoveredChild.emit('message',{type:'l1:progress',stage:'identity_confirmed'});
+  recoveredChild.emit('close',0);
+  assert.equal((await request('/api/l1/status')).json().platforms.wechat.loginStatus.state,'logged_in');
+  const legacyDb=(await import('../src/db.mjs')).db;
+  const setLegacyRecord=legacyDb.prepare('INSERT OR REPLACE INTO meta(key,value) VALUES (?,?)');
+  for (const [platform,error] of [
+    ['xhs','L1 失败：停止：期望可见昵称 TwoPeanuts，实际 暂无/未登录；未写入本次小红书数据'],
+    ['wechat','L1 失败：停止：无法确认预期公众号已登录；未采集、未写库'],
+  ]) {
+    const previous=(await request('/api/l1/status')).json().platforms[platform];
+    const endedAt=new Date(Date.parse(previous.identity.checkedAt||previous.identity.confirmedAt)+1).toISOString();
+    const failure={type:'collect',done:true,ok:false,endedAt,error};
+    setLegacyRecord.run('l1:web:'+platform,JSON.stringify(failure));
+    const latest=(await request('/api/l1/status')).json().platforms[platform];
+    assert.deepEqual(latest.loginStatus,{state:'unknown',checkedAt:endedAt});
+    assert.deepEqual(latest.identity,previous.identity);
+    setLegacyRecord.run('l1:web:'+platform,JSON.stringify({...failure,error:'读取粉丝失败'}));
+    assert.equal((await request('/api/l1/status')).json().platforms[platform].loginStatus.state,'logged_in');
+  }
   for (const action of [null, [], { type: 'metrics' }, { type: 'doctor' }, { type: 'followers' }, { type: 'sync', id: 'a' },
     { type: 'submit', platform: 'x' }, { type: 'login', platform: 'unsupported-platform' }, { type: 'collect', platform: 'x;whoami' },
     { type: 'collect', platform: 'x', date: '2026-02-30' }, { type: 'collect', platform: 'x', date: '--submit' },
@@ -270,7 +316,7 @@ try {
   assert.equal((await request('/api/prep',{action:{type:'create',input:{platform:'x',content:'bad',submit:true}}})).code,400);
   assert.equal((await request('/api/prep',{action:{type:'create',input:{platform:'x',content:'bad'}},headers:{origin:'https://evil.test'}})).code,403);
 
-  assert.equal((await request('/api/comments/contract')).json().version,1);
+  assert.equal((await request('/api/comments/contract')).json().version,2);
   assert.equal((await request('/api/comments')).json().total,0);
   assert.equal((await request('/api/comments',{action:{type:'enqueue',input:{platform:'x'},actor:{runtime:'codex',sessionId:'offline'}},headers:postHeaders})).code,400);
   assert.equal((await request('/api/comments/contract',{auth:false})).code,401);

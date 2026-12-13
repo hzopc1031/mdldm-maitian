@@ -13,6 +13,7 @@ import { fillXEditor, isDedicatedXProfile } from './x-draft-editor.mjs';
 import { normalizePrepAgent } from './prep-agent.mjs';
 import {prepColumn,initPrepColumns,readPrepColumns} from './prep-columns.mjs';
 import { finishXhsDraft } from './prep-xhs-draft.mjs';
+import {duplicateContentMessage} from './prep-owner.mjs';
 import {validateEdition,xEditionText} from './platform-rules.mjs';
 import {wechatRichJob} from './prep-wechat.mjs';
 import {skillText,skillError,stderrTail} from './prep-skill-errors.mjs';
@@ -147,6 +148,7 @@ export function normalizePrep(input, config = {}, columns) {
 }
 export function prepCommand(platform, kind, { script, jobFile }) {
   if (!['xhs', 'wechat'].includes(platform) || !['check', 'execute', 'draft', 'publish'].includes(kind)) throw new Error('只支持检查、填写、存草稿和显式发布');
+  if(platform==='wechat'&&kind==='publish')throw Error('公众号仅存草稿，不能发布');
   if(platform==='wechat'&&kind==='execute')return [fileURLToPath(new URL('./prep-wechat-run.mjs',import.meta.url)),script,jobFile];
   if(platform==='xhs'&&kind==='publish')return [script,'post','--job',jobFile,'--account','ai','--submit'];
   // 小红书草稿：填完后由 skill 关闭浏览器，页面关闭即自动存草稿（官方页面没有存草稿按钮）。
@@ -242,7 +244,7 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
     save(record);
     return record;
   }
-  function create(input) {
+  function create(input, { rejectContentReuse = false } = {}) {
     if (db.prepare("SELECT 1 FROM publish_preparations WHERE json_extract(record,'$.state')='running'").get()) throw new Error('已有准备操作在运行');
     const scoped=input?.platform==='x'?xAccountConfig(config,input.accountId||'default',db):config;
     if(input?.platform==='x'&&input.accountId&&input.accountId!=='default')l1Account(scoped,'x');
@@ -257,6 +259,9 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
       : db.prepare("SELECT record FROM publish_preparations WHERE json_extract(record,'$.contentDigest')=? AND json_extract(record,'$.source') IS NULL").get(contentDigest);
     if (same) {
       const record = JSON.parse(same.record);
+      if (rejectContentReuse && !source) {
+        throw Object.assign(Error(duplicateContentMessage+'（准备记录 '+record.id+'）'), { code: 'DUPLICATE_CONTENT' });
+      }
       if (source && record.contentDigest !== contentDigest) {
         throw new Error('同一运行编号已收过不同稿件，请检查任务编号');
       }
@@ -376,11 +381,32 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
           r.evidence = receipt;
           r.note = '完整正文和图片已在 X 新编辑页读回，留给本人核对。';
         }
+        if(receipt.publicVerified===true)Object.assign(r.evidence,{publicVerified:true,verifiedAt:receipt.verifiedAt});
+        const cleanup=Object.fromEntries(['editorClosed','editorCleanupError','readerClosed','readerCleanupError']
+          .filter(key=>key in receipt).map(key=>[key,receipt[key]]));
+        if(Object.keys(cleanup).length)Object.assign(r.evidence,JSON.parse(redactL1(JSON.stringify(cleanup),secrets)));
+        if(cleanup.editorClosed===false||cleanup.readerClosed===false)r.note+=' 本次 X 窗口关闭未确认。';
         if (r.episodeId) db.prepare('UPDATE tasks SET state=?,detail=?,url=COALESCE(?,url),updated_at=? WHERE episode_id=? AND platform=?')
           .run(r.state, r.note, r.url??null, new Date().toISOString(), r.episodeId, r.platform);
       } catch (error) {
-        r.state = 'unknown';
         r.error = redactL1(error.message, secrets);
+        if(error.code==='X_EDITOR_OCCUPIED'){
+          r.state='failed';
+          r.code=error.code;
+          r.evidence={stage:'verify-browser',submitted:false,mayHaveSent:false};
+          r.note='已有 X 编辑页，本次在填写前停止，未发送或存草稿。';
+          Object.assign(operation,{code:r.code,stage:r.evidence.stage,mayHaveSent:false});
+        }else if(error.publicationEvidence){
+          r.state='unknown';
+          r.evidence=JSON.parse(redactL1(JSON.stringify(error.publicationEvidence),secrets));
+          r.note=r.evidence.submitted===true?'已收到平台发送提示；公开文图和链接尚未核实，请勿重发':'已尝试提交，公开结果尚未核实，请勿重发';
+        }else r.state='unknown';
+        if(error.xCleanup){
+          // Cleanup alone is not a submission receipt. Keep pre-submit recovery evidence distinct.
+          operation.browserCleanup=JSON.parse(redactL1(JSON.stringify(error.xCleanup),secrets));
+          if(r.evidence)Object.assign(r.evidence,operation.browserCleanup);
+          if(error.xCleanup.editorClosed===false||error.xCleanup.readerClosed===false)r.note=(r.note?r.note+' ':'')+'本次 X 窗口关闭未确认。';
+        }
       } finally {
         r.finishedAt = new Date().toISOString();
         Object.assign(operation,{finishedAt:r.finishedAt,state:r.state,...(r.error?{error:r.error}:{})});
