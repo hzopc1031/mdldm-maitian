@@ -11,19 +11,23 @@ const creatorRead = new Set(['/new/home', '/new/note-manager', '/statistics/data
 const publicRead = /^\/(?:search_result(?:\/[a-f0-9]{24})?|explore\/[a-f0-9]{24}|discovery\/item\/[a-f0-9]{24})$/i;
 const validTarget = id => typeof id === 'string' && /^[a-f0-9]{32}$/i.test(id);
 
-export function verifyXhsChromeOwner(profile) {
-  const rows = execFileSync('/usr/sbin/lsof', ['-nP', '-iTCP:9333', '-sTCP:LISTEN', '-Fpnc'],
+export function verifyXhsChromeOwner(profile, port = 9333) {
+  const rows = execFileSync('/usr/sbin/lsof', ['-nP', '-iTCP:' + port, '-sTCP:LISTEN', '-Fpnc'],
     { encoding: 'utf8', timeout: 4000 }).trim().split('\n');
   const owners = rows.filter(line => /^p\d+$/.test(line));
-  if (owners.length !== 1 || rows.filter(line => line.startsWith('n')).join() !== 'n127.0.0.1:9333') {
+  if (owners.length !== 1 || rows.filter(line => line.startsWith('n')).join() !== 'n127.0.0.1:' + port) {
     throw Error('9333 必须由小红书专用 Chrome 在本机监听');
   }
   const [binary, command] = ['comm=', 'command='].map(field => execFileSync('/bin/ps',
-    ['-p', owners[0].slice(1), '-o', field], { encoding: 'utf8', timeout: 4000 }).trim());
-  if (!binary.endsWith('/Google Chrome') || !command.includes(' --user-data-dir=' + profile + ' ') ||
-      !/(?:^| )--remote-debugging-port=9333(?: |$)/.test(command)) {
-    throw Error('9333 的 Chrome 资料目录与已配置的小红书专用目录不符');
+    ['-ww', '-p', owners[0].slice(1), '-o', field], { encoding: 'utf8', timeout: 4000 }).trim());
+  if (binary !== '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' ||
+      !(command + ' --').includes(' --user-data-dir=' + profile + ' --') ||
+      !(command + ' ').includes(' --remote-debugging-port=' + port + ' ') ||
+      (command.match(/ --user-data-dir=/g) ?? []).length !== 1 ||
+      (command.match(/ --remote-debugging-port=/g) ?? []).length !== 1) {
+    throw Error('专用 Chrome 与小红书资料目录或端口不符');
   }
+  return Number(owners[0].slice(1));
 }
 
 export function xhsTabKind(url) {
@@ -76,7 +80,7 @@ function closable(url, kind) {
 const fetchDevtools = route => fetch(base + route, { signal: AbortSignal.timeout(2500) });
 
 export async function closeXhsOwnedTabs(profile, targets, {
-  verifyOwner = verifyXhsChromeOwner, request = fetchDevtools,
+  verifyOwner = verifyXhsChromeOwner, request = fetchDevtools, waitForEditor = false,
 } = {}) {
   if (!targets.length) return { remaining: [] };
   verifyOwner(profile);
@@ -85,11 +89,23 @@ export async function closeXhsOwnedTabs(profile, targets, {
     if (!response.ok) throw Error('专用 Chrome 无法枚举标签');
     return new Map((await response.json()).filter(tab => tab.type === 'page').map(tab => [tab.id, tab.url]));
   };
-  const before = await list();
+  let before = await list();
+  // After a confirmed schedule the editor can briefly be on a success page.
+  // Wait for the same owned target to return to an allowed URL, never broaden the allowlist.
+  const editor = waitForEditor && targets.find(t => t.kind === 'editor' && validTarget(t.id));
+  if (editor) {
+    for (const delay of [250, 500, 1000, 1500, 2000]) {
+      const url = before.get(editor.id);
+      if (!url || closable(url, 'editor') || !url.startsWith(creator + '/')) break;
+      await wait(delay);
+      before = await list();
+    }
+  }
   const closing = targets.filter(({ id, kind }) =>
     validTarget(id) && before.has(id) && closable(before.get(id), kind));
   if (!closing.length) return { remaining: targets.filter(({ id }) => before.has(id)) };
   // Closing at the browser level works even when the tab cannot answer Page or Runtime commands.
+  if (waitForEditor) verifyOwner(profile);
   const replies = await Promise.allSettled(closing.map(({ id }) => request('/json/close/' + id)));
   const accepted = closing.filter((_, index) => replies[index].status === 'fulfilled' && replies[index].value.ok);
   let after = await list();

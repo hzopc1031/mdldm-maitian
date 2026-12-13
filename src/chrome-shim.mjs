@@ -39,7 +39,9 @@ function connect() {
   return (connecting ||= doConnect().finally(() => { connecting = null; }));
 }
 async function doConnect() {
-  await launchChrome();
+  const verify = chromeTargetScope.getStore()?.verifyBrowser;
+  if (verify) verify(); // A worker must never replace its parent's verified browser.
+  else await launchChrome();
   const v = await version();
   const sock = new WebSocket(v.webSocketDebuggerUrl);
   await new Promise((res, rej) => { sock.onopen = res; sock.onerror = () => rej(new Error('连不上专用 Chrome 的调试端口')); });

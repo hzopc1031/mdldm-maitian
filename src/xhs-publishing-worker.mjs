@@ -110,10 +110,13 @@ async function run(operation, directory, taskRoot, digest, account, schedule) {
 }
 
 try {
-  const [operation, directory, taskRoot, digest, account, schedule, profile, journal] = process.argv.slice(2);
-  verifyXhsChromeOwner(profile);
+  const [operation, directory, taskRoot, digest, account, schedule, profile, journal, expectedPid] = process.argv.slice(2);
+  const verifyBrowser = () => {
+    if (verifyXhsChromeOwner(profile) !== Number(expectedPid)) throw Error('小红书专用 Chrome 已更换');
+  };
+  verifyBrowser();
   const result = await chromeTargetScope.run({
-    commandTimeoutMs: 10_000, closeByTarget: true,
+    commandTimeoutMs: 10_000, closeByTarget: true, verifyBrowser,
     onCreate: (id, url) => rememberXhsTab(journal, id, url),
   }, () => run(operation, directory, taskRoot, digest, account, schedule));
   process.stdout.write(JSON.stringify(result));

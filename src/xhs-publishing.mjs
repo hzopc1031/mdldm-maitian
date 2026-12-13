@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createXhsBrowser } from './xhs-browser.mjs';
 import { promisify } from 'node:util';
 import { createXhsAnalyticsCache } from './xhs-analytics-cache.mjs';
 import { createXhsResearchCache } from './xhs-research-cache.mjs';
@@ -67,6 +68,11 @@ function receipt(value) {
     .filter(([, item]) => item !== undefined));
 }
 
+export function shouldKeepXhsBrowser(operation, result) {
+  return (operation === 'preview' && result?.state === 'editor_verified') ||
+    (operation === 'submit' && result?.state !== 'scheduled');
+}
+
 export function createXhsPublishing({ db, home, root, settings, browserRun, redactor }) {
   const config = localWorkflow(settings);
   if (!config) return {
@@ -78,6 +84,7 @@ export function createXhsPublishing({ db, home, root, settings, browserRun, reda
   };
   const workspace = path.join(home, 'data', 'xhs-publishing');
   fs.mkdirSync(workspace, { recursive: true, mode: 0o700 });
+  const browser = createXhsBrowser(config.chromeProfile, workspace);
   const chromeConfig = path.join(workspace, 'chrome.local.json');
   fs.writeFileSync(chromeConfig, JSON.stringify({ chromePort: 9333, chromeProfile: config.chromeProfile }), { mode: 0o600 });
   const legacyFile = path.join(config.legacyTasks, '.autopublish', 'records.json');
@@ -109,31 +116,40 @@ export function createXhsPublishing({ db, home, root, settings, browserRun, reda
       error: '服务重启，操作结果待核对' });
   }
 
-  async function cleanup(journal, taskRoot, operation, result) {
+  async function cleanup(session, journal, taskRoot, operation, result) {
     try {
       const targets = xhsCleanupTargets(journal, taskRoot, operation, result);
-      const { remaining } = await closeXhsOwnedTabs(config.chromeProfile, targets);
+      const { remaining } = await closeXhsOwnedTabs(config.chromeProfile, targets, {
+        verifyOwner: () => browser.check(session.pid),
+        waitForEditor: operation === 'submit' && result?.state === 'scheduled',
+      });
       if (remaining.length) console.warn(`[xhs/标签] ${operation} 有 ${remaining.length} 个自有标签尚未关闭`);
     } catch (error) {
       console.warn(`[xhs/标签] ${operation} 清理失败：${redactor?.(error.message) ?? error.message}`);
     }
   }
 
-  const run = browserRun ?? (async (operation, record, taskRoot, digest) => {
+  const run = browserRun ?? (async (operation, record, taskRoot, digest, prepared) => {
     const { execFile } = await import('node:child_process');
     const scratch = fs.mkdtempSync(path.join(workspace, '.chrome-'));
     const journal = path.join(scratch, 'targets.jsonl');
-    let result;
+    let result, session;
     try {
+      session = prepared ?? await browser.acquire();
       const { stdout } = await promisify(execFile)(process.execPath,
-        [worker, operation, config.directory, taskRoot, digest, record.account, record.scheduledFor, config.chromeProfile, journal],
+        [worker, operation, config.directory, taskRoot, digest, record.account, record.scheduledFor, config.chromeProfile, journal, String(session.pid)],
         { cwd: root, timeout: 150_000, maxBuffer: 1_048_576, env: {
           ...process.env, MAITIAN_HUB_DIR: root, MAITIAN_PUBLISHER_DIR: config.publisherDirectory, MAITIAN_CONFIG: chromeConfig,
         } });
       result = JSON.parse(stdout);
       return result;
     } finally {
-      await cleanup(journal, taskRoot, operation, result);
+      if (session) {
+        await cleanup(session, journal, taskRoot, operation, result);
+        // Leave preview and uncertain submission windows intact. Other operations
+        // can only quit a browser with zero remaining page targets.
+        if (!shouldKeepXhsBrowser(operation, result)) await browser.release(session);
+      }
       try { fs.rmSync(scratch, { recursive: true, force: true }); }
       catch { console.warn('[xhs/标签] 无法移除本地临时记录'); }
     }
@@ -262,8 +278,13 @@ export function createXhsPublishing({ db, home, root, settings, browserRun, reda
       ] });
       if (!browserRun) {
         running = true;
-        try { await cleanup(null, taskRoot, 'discard'); }
-        finally { running = false; }
+        try {
+          const session = await browser.acquire({ editor: true });
+          await cleanup(session, null, taskRoot, 'discard');
+          await browser.release(session);
+        } catch (error) {
+          console.warn('[xhs/标签] 预览已释放，原窗口未处理：' + error.message);
+        } finally { running = false; }
       }
       return discarded;
     }
@@ -302,6 +323,15 @@ export function createXhsPublishing({ db, home, root, settings, browserRun, reda
         (!record.noteId || record.noteId === attempt.noteId), '原定时回执缺少匹配的账号、时间或作品 ID', 409);
     }
     assert(typeof digest === 'string' && /^[a-f0-9]{64}$/i.test(digest), '原始提交记录缺少稿件摘要');
+    // A missing editor is recoverable by preview. Never mark a submission
+    // attempt or cold-start an empty editor in place of the reviewed original.
+    let prepared;
+    if (input.action === 'submit' && !browserRun) {
+      running = true;
+      try { prepared = await browser.requireEditor(taskRoot); }
+      catch (error) { fail(error.message, 409); }
+      finally { running = false; }
+    }
     const operation = { action: input.action, actor: submittedBy, startedAt: nowIso(),
       ...(['submit', 'withdraw'].includes(input.action) ? { authorizationRef: input.authorizationRef.trim() } : {}) };
     const started = { ...record, id: dbId, running: input.action, error: null, updatedAt: nowIso(),
@@ -311,7 +341,7 @@ export function createXhsPublishing({ db, home, root, settings, browserRun, reda
     void (async () => {
       let result, error;
       try {
-        result = await run(input.action, record, taskRoot, digest);
+        result = await run(input.action, record, taskRoot, digest, prepared);
         if (result.error) throw Error(result.error);
         assert(publishingResults[input.action].includes(result.state), '工作进程回执无法确认');
         if (input.action === 'withdraw') {
