@@ -69,6 +69,18 @@ const dashboard = dashboardEnabled(config) && xhsPublishing.active ? createDashb
   redact:message=>redactL1(message,[W.key,W.widgetToken]),
 }) : null;
 const topics = dashboard && createTopicBoard({ home, accounts: xPublishAccounts, collect: xRead.collect,
+  scheduling:{
+    busy:()=>l1Busy() || !!collectionScheduler.status().running || !!comments.list({limit:1}).counts.queued,
+    portsFree:async()=>{
+      const {assertFree}=await import('./l1-browser.mjs');
+      for(const row of listXAccounts(db,config)){
+        if(row.id==='default'||row.sharedRoute)continue;
+        if(!Number.isInteger(row.port)||row.port<9410||row.port>9499)return false;
+        try{await assertFree(row.port);}catch{return false;}
+      }
+      return true;
+    }
+  },
   send, redact: message => redactL1(message, [W.key, W.widgetToken]) });
 const collectionServices = {
   getStatus:collectionStatus,
@@ -713,6 +725,12 @@ export function startWeb() {
     tickCollection();
     const collectionTimer=setInterval(tickCollection,1000).unref();
     srv.once('close',()=>clearInterval(collectionTimer));
+    if (topics) {
+      const tickTopics=()=>void topics.tick().catch(error=>console.error('选题计划：'+redactL1(error.message,[W.key,W.widgetToken])));
+      tickTopics();
+      const topicTimer=setInterval(tickTopics,15000).unref();
+      srv.once('close',()=>clearInterval(topicTimer));
+    }
     const commentTimer=setInterval(()=>{void comments.drain().catch(error=>console.error('评论队列：'+redactL1(error.message,[W.key,W.widgetToken])));},1000).unref();
     srv.once('close',()=>clearInterval(commentTimer));
     const ageTimer=setInterval(()=>{

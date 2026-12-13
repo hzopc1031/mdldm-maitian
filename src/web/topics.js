@@ -1,4 +1,4 @@
-// X samples are collected only by a deliberate request. No task, draft or post APIs here.
+import {rankTopic,trim} from './topic-rank.js';
 const hour=3600000;
 const sourceNames={list:'X 列表',search_top:'热门搜索',search_latest:'最新搜索',home_following:'正在关注',
   home_for_you:'为你推荐',links:'原帖链接',review:'复扫'};
@@ -6,11 +6,7 @@ const owners={open:'待选',mine:'我来写',gemini:'Gemini 参考',skip:'搁置
 const fmt=v=>v==null?'—':v>=10000?Number((v/10000).toFixed(2))+'万':v.toLocaleString('zh-CN');
 const stamp=s=>s?new Date(s).toLocaleString('sv-SE',{timeZone:'Asia/Shanghai'}).slice(5,16):'时间待核';
 const elapsed=ms=>ms<hour?Math.max(1,Math.round(ms/60000))+' 分钟':(ms/hour).toFixed(1)+' 小时';
-const score=p=>Math.log10(1+(p.views??0))*12+Math.log10(1+(p.bookmarks??0))*16+
-  Math.log10(1+(p.likes??0))*5+Math.log10(1+(p.speed?.rate??0))*12;
-const trim=s=>s.replace(/https?:\/\/\S+/g,'').replace(/\s+/g,' ').trim();
 const tokens=s=>new Set(s.toLowerCase().match(/[a-z][a-z0-9.+-]{2,}|\p{Script=Han}{2,4}/gu)||[]);
-const sampleAge=p=>p.createdAt?(Date.now()-Date.parse(p.createdAt))/hour:Infinity;
 const speedLabel=p=>p.speed?('+'+fmt(p.speed.rate)+'/时'):p.short?('+'+fmt(p.short.delta)+' / '+p.short.minutes+'分'):p.samples<2?'待复扫':'待核增量';
 const labelSource=s=>s.source==='list'?s.listUrl:s.query||'';
 const postedWords=s=>s.match(/\b(?:[a-z][a-z\d_.+-]{2,})(?:[ -]?\d+\.\d+)?\b/gi)?.filter(w=>!/^(the|and|for|with|you|your|this|are|that|all|from|how|https?|com)$/i.test(w))||[];
@@ -47,15 +43,11 @@ function headline(p) {
 }
 
 export function summarize(t,works=[]) {
-  const posts=[...t.posts].sort((a,b)=>score(b)-score(a));
-  const p=posts[0],authors=new Set(posts.map(x=>x.author)).size;
-  const age=Math.min(...posts.map(sampleAge)),quality=trim(p.content);
-  const weak=p.reply || p.repost || (!p.articleTitle && quality.length<12) || /优惠码|加我微信|付费社群|link in bio|限时返佣/i.test(quality);
+  const {posts,p,authors,age,weak,heat}=rankTopic(t);
   const angle=writing(p);
   const title=t.title||headline(p);
   const terms=tokens(title);
   const related=works.filter(w=>w.url===p.url || [...terms].filter(word=>w.words.has(word)).length>=3).slice(0,2);
-  const heat=(score(p)+Math.log2(authors)*9)*Math.pow(0.5,Math.max(0,Number.isFinite(age)?age:120)/48);
   return {...t,posts,p,authors,age,weak,angle,title,related,heat,
     hay:[title,t.note,...posts.map(x=>x.author+' '+x.content)].join(' ').toLowerCase()};
 }
@@ -85,9 +77,11 @@ export function mountTopics(root,initial,episodes,{esc,toast}) {
   root.innerHTML=`
   <div class="xt-heading">
     <h1>今日爆款选题</h1><span class="xt-version"></span>
-    <span class="xt-status"><i></i> X · @${esc(data.handle)}</span><span class="xt-muted">手动采样 · 本地保存</span>
+    <span class="xt-status"><i></i> X · @${esc(data.handle)}</span><button data-do="plan" class="xt-plan-toggle" aria-expanded="false" aria-controls="xt-plan">自动采集</button>
+    <small id="xt-next"></small>
     <button data-do="reload" class="xt-right">读取本地记录</button>
   </div>
+  <section class="xt-panel" id="xt-plan" hidden aria-label="自动采集与复扫"></section>
   <div class="xt-panel xt-form">
     <label>数据来源<select id="xt-source">${opts(Object.fromEntries(Object.entries(sourceNames).slice(0,-1)),latest.source)}</select></label>
     <label class="xt-flex"><span id="xt-label">关键词</span><input id="xt-input" maxlength="200" autocomplete="off"></label>
@@ -124,7 +118,38 @@ export function mountTopics(root,initial,episodes,{esc,toast}) {
   function clearFilters(){
     pool='all';facet='all';filter='';page=0;active='';find('#xt-query').value='';
   }
+  function scheduleSources(){
+    return {
+      listUrl:data.plan?.listUrl || data.sources.find(s=>s.source==='list')?.listUrl,
+      query:data.plan?.query || data.sources.find(s=>s.source.startsWith('search_'))?.query
+    };
+  }
+  function scheduleInfo() {
+    const s=data.plan,box=find('#xt-plan'),toggle=find('[data-do="plan"]');
+    toggle.hidden=!s;
+    if(!s)return;
+    const {listUrl,query}=scheduleSources();
+    const next=s.next?.[0],last=s.events?.[0];
+    toggle.classList.toggle('on',!!s.enabled);
+    toggle.textContent=s.enabled?'自动采集 · 已开启':s.blocked?'自动采集 · 不可用':s.reason?'自动采集 · 已暂停':'自动采集 · 未开启';
+    find('#xt-next').textContent=s.running?'正在采样…':s.blocked||s.reason||
+      (next?'下次 '+stamp(next.at)+' '+sourceNames[next.source]+(last&&last.result!=='ok'?' · 上次'+(last.result==='skip'?'跳过':'失败'):''):'');
+    if(s.blocked){box.textContent=s.blocked;return;}
+    const interval=s.interval===2?'单数小时':'每小时';
+    const action=s.enabled?'暂停自动采集':s.listUrl?'恢复自动采集':'开启自动采集';
+    const allowed=s.enabled||(!s.running&&listUrl&&query);
+    box.innerHTML=`<div class="xt-plan-head"><strong>自动采集与复扫</strong><small>北京时间 · 每天 07:17–23:43 · 仅 @${esc(data.handle)}</small>
+      <label>频率 <select id="xt-interval" ${s.enabled?'disabled':''}><option value="1">每小时</option><option value="2" ${s.interval===2?'selected':''}>每两小时</option></select></label>
+      <button data-do="schedule" ${allowed?'':'disabled'}>${action}</button></div>
+      <div class="xt-plan-cols"><div><b>采集 · ${interval}的第 17 分钟 · 最多 20 帖</b><p>07 时起轮换列表、热门搜索、列表、最新搜索。</p>
+      <small>${listUrl?'列表 '+esc(listUrl.split('/').at(-1)):'请先手动采集一个列表'} · ${query?esc(query):'请先手动采集关键词'}</small></div>
+      <div><b>复扫 · ${interval}的第 43 分钟 · 最多 6 帖</b><p>近 48 小时的代表帖，距上次读取至少 75 分钟。优先已选和待测增速的话题。</p>
+      <small>遇到发布、评论或浏览器占用跳过本轮。不会写入发布队列。</small></div></div>
+      <div class="xt-plan-next">${s.reason?esc(s.reason)+' · ':''}${s.enabled?'接下来　'+s.next.map(n=>stamp(n.at)+' '+sourceNames[n.source]).join('　'):'启动后由 18787 执行，关闭网页不影响运行。'}${s.running?'　进行中的一轮会正常结束。':s.enabled?'　暂停后可调整频率。':''}</div>
+      ${s.events.map(r=>`<div class="xt-plan-event"><span>${stamp(r.at)}</span><b>${sourceNames[r.source]}</b><span>${r.result==='ok'?'新增 '+r.added+' · 更新 '+r.updated+(r.missed?' · 未读到 '+r.missed:''):(r.result==='skip'?'跳过':'失败')+' · '+esc(r.message)}</span></div>`).join('')}`;
+  }
   function info(){
+    scheduleInfo();
     const last=data.runs[0];
     find('h1').textContent=last&&stamp(last.at).slice(0,5)!==stamp(Date.now()).slice(0,5)?'选题雷达 · 历史快照':'今日爆款选题';
     find('.xt-version').textContent=last?stamp(last.at)+' 版':'尚未采样';
@@ -133,7 +158,7 @@ export function mountTopics(root,initial,episodes,{esc,toast}) {
       `<button data-preset="${i}">${sourceNames[s.source]} ${esc(s.query||s.listUrl?.split('/').at(-1)||'')}</button>`).join('')}`;
     find('.xt-more div').innerHTML=`<p>只统计可见样本。列表显示每题最具代表性的一帖，不累加阅读。综合推荐按阅读、收藏、点赞与增速的对数加权，结合作者数，按 48 小时半衰期衰减。短句、回复、转帖和部分推广单列。</p>
       <p>两次快照至少间隔 15 分钟，优先取最接近两小时的一次，最长间隔 24 小时。缩写值为估算，缺失及计数回退不算增速。原帖可能已编辑。未分配且没有笔记或人工整理的素材在 30 天未采样后清理。</p>
-      ${data.runs.map(r=>`<div>${stamp(r.at)}　${sourceNames[r.source]}　浏览 ${r.scanned} 条　新收 ${r.added} 条　更新 ${r.updated} 条　自动合并 ${r.merged} 条</div>`).join('')}`;
+      ${data.runs.map(r=>`<div>${stamp(r.at)}　${r.automatic?"自动":"手动"} · ${sourceNames[r.source]}　浏览 ${r.scanned} 条　新收 ${r.added} 条　更新 ${r.updated} 条　自动合并 ${r.merged} 条</div>`).join('')}`;
   }
   function selectRows(){
     const all=data.topics.map(t=>summarize(t,works));
@@ -240,11 +265,12 @@ export function mountTopics(root,initial,episodes,{esc,toast}) {
     message(scanning?'正在使用所选账号的专用浏览器只读采样，请勿重复点击…':'正在读取本地选题…');
     try {
       const res=await fetch('/api/x-topics'+(body?'':'?accountId='+encodeURIComponent(id)),body?{
-        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...body,accountId:id,revision:data.revision})}:{});
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...body,accountId:id,revision:data.revision,editRevision:data.editRevision??0})}:{});
       const payload=await res.json();
       if (!res.ok) throw Error(payload.code==='BUSY'?'有其他任务正在使用浏览器。本次已让出，不会自动重试。':payload.error||'操作未完成');
       if (!root.isConnected||payload.accountId!==id) return;
       data=payload;
+      find('[data-do="reload"]').textContent='读取本地记录';
       if (body?.op==='scan') clearFilters();
       if (['merge','split'].includes(body?.op)) {
         facet='all';filter='';find('#xt-query').value='';
@@ -279,6 +305,12 @@ export function mountTopics(root,initial,episodes,{esc,toast}) {
   root.onclick=async e=>{
     const b=e.target.closest('button');if(!b||working)return;
     const d=b.dataset,op=d.do;
+    if (op==='plan'){
+      const box=find('#xt-plan');
+      box.hidden=!box.hidden;
+      b.setAttribute('aria-expanded',String(!box.hidden));
+      return;
+    }
     if ('preset' in d) {preset(data.sources[Number(d.preset)]);return;}
     if (op==='excerpt'){
       b.textContent=b.closest('article').classList.toggle('show-all')?'收起':'展开';
@@ -292,6 +324,7 @@ export function mountTopics(root,initial,episodes,{esc,toast}) {
     }
     if (d.own||op==='note')return update({op:'save',topicId:current.id,owner:d.own||current.owner,...edits()});
     if(!canLeave())return;
+    if(op==='schedule')return update({op:'schedule',enabled:!data.plan.enabled,interval:Number(find('#xt-interval').value),scheduleRevision:data.plan.revision,...scheduleSources()});
     if(op==='reload')return update(null);
     if(op==='scan'){
       const v=field.value.trim(),s=source.value;
@@ -323,4 +356,38 @@ export function mountTopics(root,initial,episodes,{esc,toast}) {
     if(d.page)find('.xt-bar').scrollIntoView({block:'start'});
   };
   preset(latest);info();render();
+  // Only check local state. Never initiate a browser job from a page timer.
+  let checking=false;
+  const timer=setInterval(async()=>{
+    if(!root.isConnected){clearInterval(timer);return;}
+    if(!data.plan || document.hidden || working || checking)return;
+    checking=true;
+    const before=data;
+    try{
+      const res=await fetch('/api/x-topics?status=1&accountId='+encodeURIComponent(id));
+      if(!res.ok) return;
+      const result=await res.json();
+      if(!root.isConnected||working||before!==data||result.accountId!==id)return;
+      if(JSON.stringify(data.plan)!==JSON.stringify(result.plan)){
+        data.plan=result.plan;
+        scheduleInfo();
+      }
+      const last=result.plan?.events?.find(e=>e.result==='ok');
+      if(!(last?.topicRevision>data.revision))return;
+      const idle=()=>!working && data===before && !dirty() && !expanded && !document.hidden &&
+        !find('.xt-detail').scrollTop && !find('.xt-detail .show-all, .xt-detail details[open]') &&
+        !document.activeElement?.matches('input,select,textarea') && root.isConnected;
+      find('[data-do="reload"]').textContent='有新数据 · 读取本地记录';
+      if(!idle())return;
+      const full=await fetch('/api/x-topics?accountId='+encodeURIComponent(id));
+      if(!full.ok)return;
+      const fresh=await full.json();
+      if(!idle()||fresh.accountId!==id||fresh.revision<=data.revision)return;
+      data=fresh;
+      find('[data-do="reload"]').textContent='读取本地记录';
+      info();render();
+      message('自动采样完成 · 新增 '+last.added+' 条，更新 '+last.updated+' 条。');
+    }catch{/* A local outage must not discard a partially edited note. */}
+    finally{checking=false;}
+  },30000);
 }

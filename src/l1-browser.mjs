@@ -67,13 +67,14 @@ function loopbackBrowserPid(port) {
   }
   throw new Error('X 专用浏览器监听归属未确认');
 }
-export async function withL1Browser(config, fn, platform = 'xhs', { xReadOnly = false, xReadProfileHandles = [], sharedWindow = false } = {}) {
+export async function withL1Browser(config, fn, platform = 'xhs', { xReadOnly = false, requireIdle = false, xReadProfileHandles = [], sharedWindow = false } = {}) {
   if(platform==='x'&&config._sharedXRoute){const {withSharedXBrowser}=await import('./x-shared-browser.mjs');return withSharedXBrowser(config._sharedXRoute,fn,{newWindow:sharedWindow});}
   const { profile, port, binary } = browserSettings(config, platform);
   if (xReadOnly && (platform !== 'x' || !config._xAccountRoute?.handle)) throw new Error('只读 X 需要已绑定的独立账户');
   let existingPid;
   try { await assertFree(port); }
   catch (error) {
+    if (requireIdle) throw Object.assign(new Error('专用 Chrome 正在使用'),{code:'BUSY',status:409});
     if (!xReadOnly) throw error;
     existingPid = loopbackBrowserPid(port);
   }

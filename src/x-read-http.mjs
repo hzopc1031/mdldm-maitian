@@ -61,12 +61,14 @@ export function createXReadHttp({ config, db, home, accounts, isBusy, send, secr
       const scoped = xAccountConfig(config, input.accountId, db);
       if (scoped.l1?.x?.browserExecution === false) throw xReadError('X_BROWSER_DISABLED', '此 X 槽位的浏览器执行已停用', 409, true);
       if (active || isBusy()) throw busyError();
+      if (options?.automatic && (scoped._sharedXRoute || fs.existsSync(path.join(home,'x-replies','run.lock'))))
+        throw busyError();
       try {
         fs.writeFileSync(lock, String(process.pid), { flag: 'wx', mode: 0o600 });
         ownedLock = true;
       } catch (error) {
         if (error.code === 'EEXIST') throw busyError();
-        if (error.code !== 'ENOENT') throw xReadError('X_LOCK_UNAVAILABLE', '无法取得 X 浏览器互斥锁', 503, true);
+        if (options?.automatic || error.code !== 'ENOENT') throw xReadError('X_LOCK_UNAVAILABLE', '无法取得 X 浏览器互斥锁', 503, true);
       }
       active = ownsOperation = true;
       const result = await read(op, input, scoped, selected.handle, options);
@@ -78,6 +80,6 @@ export function createXReadHttp({ config, db, home, accounts, isBusy, send, secr
       if (ownsOperation) active = false;
     }
   }
-  return { handle, busy: () => active, collect: (body) =>
-    execute(body.postUrls ? 'metrics' : 'feed', body, { topicCards: true }) };
+  return { handle, busy: () => active, collect: (body,{automatic=false}={}) =>
+    execute(body.postUrls ? 'metrics' : 'feed', body, { topicCards: true, automatic }) };
 }

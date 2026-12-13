@@ -85,7 +85,7 @@ const browser = async (_scoped, fn, platform, options) => {
       if (evaluate !== xReadView) return false;
       if (source) return { selected:true };
       const attention = fault==='challenge'?'X_CHALLENGE':fault==='rate'?'X_RATE_LIMITED':null;
-      const views = { url, attention, hasColumn:true, gaps:[], unavailable:fault==='page', selectedHome:'home_for_you',
+      const views = { url, attention, hasColumn:true, gaps:[], unavailable:fault==='page'||(fault==='removed' && url===rootUrl), selectedHome:'home_for_you',
         profile:url==='https://x.com/owner'?{handle:'owner',followers:'147 Followers',following:'124 Following',postsCount:'4 posts',isBlueVerified:true}:null };
       if (url===homePage) return { ...views, cards:[
         card('different','201',0,29,{conversation:false,language:'ja',content:'この帖'}),
@@ -145,6 +145,18 @@ for (const [f,code] of [['wrong','X_ACCOUNT_MISMATCH'],['login','X_LOGIN_REQUIRE
 }
 fault=null;
 
+// Background reviews may omit a removed post, never an identity or rate error.
+fault='removed';
+const autoInput=parse('metrics',{includeProfile:false,postUrls:[rootUrl,reply.url]});
+const partial=await readX('metrics',autoInput,{},'owner',{topicCards:true,automatic:true,
+  browser:async(...args)=>{assert.equal(args[3].requireIdle,true);return browser(...args);}});
+assert.equal(partial.missed,1);
+assert.equal(partial.posts[0].url,reply.url);
+await assert.rejects(readX('metrics',autoInput,{},'owner',{browser,topicCards:true}),{code:'X_PAGE_UNAVAILABLE'});
+fault='rate';
+await assert.rejects(readX('metrics',autoInput,{},'owner',{browser,topicCards:true,automatic:true}),{code:'X_RATE_LIMITED'});
+fault=null;
+
 const lockFolder=path.join(home,'drive-x-queue');
 fs.mkdirSync(lockFolder);
 const lockPath=path.join(lockFolder,'send.lock');
@@ -189,6 +201,21 @@ try {
   assert.equal((await post('metrics',{}).then(r=>r.json())).code,'BUSY');
   assert.equal(fs.readFileSync(lockPath,'utf8'),'1234');
   fs.unlinkSync(lockPath);
+  const autoRead=()=>service.collect({accountId,actor,source:'search_top',query:'test'},{automatic:true});
+  const repliesDir=path.join(home,'x-replies');
+  fs.mkdirSync(repliesDir);
+  fs.writeFileSync(path.join(repliesDir,'run.lock'),'other');
+  await assert.rejects(autoRead(),{code:'BUSY'});
+  fs.unlinkSync(path.join(repliesDir,'run.lock'));
+  fs.rmdirSync(lockFolder);
+  await assert.rejects(autoRead(),{code:'X_LOCK_UNAVAILABLE'});
+  fs.mkdirSync(lockFolder);
+  fs.writeFileSync(lockPath,'gemini');
+  await assert.rejects(autoRead(),{code:'BUSY'});
+  assert.equal(fs.readFileSync(lockPath,'utf8'),'gemini');
+  fs.unlinkSync(lockPath);
+  await autoRead();
+  assert.equal(fs.existsSync(lockPath),false);
   hold=true;
   const first=post('profiles',{handles:profilesInput.handles});
   await entered;

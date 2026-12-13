@@ -1,3 +1,4 @@
+import {createTopicScheduler} from './x-topics-schedule.mjs';
 import { randomUUID } from 'node:crypto';
 import { localRequestAllowed } from './web-auth.mjs';
 import { xReadError, xReadAccountId, normalizeXReadInput } from './x-read.mjs';
@@ -17,8 +18,8 @@ async function parse(req) {
   catch { invalid('请求格式无效'); }
 }
 
-function request(body,state) {
-  const input={accountId:state.accountId,actor:{runtime:'other',name:'麦田选题中心 · 手动采样',sessionId:'topics-'+randomUUID()}};
+function request(body,state,automatic) {
+  const input={accountId:state.accountId,actor:{runtime:'other',name:automatic?'麦田选题中心 · 自动采样':'麦田选题中心 · 手动采样',sessionId:'topics-'+randomUUID()}};
   let source;
   if (body.op==='review') {
     const ids=body.postIds;
@@ -47,9 +48,20 @@ function request(body,state) {
   return {input,source};
 }
 
-export function createTopicBoard({home,accounts,collect,send,redact}) {
+export function createTopicBoard({home,accounts,collect,send,redact,scheduling}) {
   const store=createTopicStore(home);
-  return async function handle(req,res,url) {
+  async function run(body,state,automatic=false) {
+    const {accountId:id,handle}=state;
+    const {input,source}=request(body,state,automatic);
+    const response=await collect(input,{automatic});
+    if (response.accountId!==id || response.handle!==handle ||
+        !accounts().some(a=>a.id===id&&a.handle===handle))
+      throw xReadError('ACCOUNT_CHANGED','账号已变更，本批结果未入库',409);
+    // Reload after Chrome returns so concurrent notes and assignments survive.
+    return store.capture(response,source,{automatic});
+  }
+  const schedule=scheduling && createTopicScheduler({home,store,accounts,run,...scheduling});
+  async function handle(req,res,url) {
     try {
       if (!localRequestAllowed(req)) throw xReadError('LOCAL_ONLY','仅限本机同源访问',403);
       if (!['GET','POST'].includes(req.method)) throw xReadError('METHOD','请求方法不符',405);
@@ -58,21 +70,19 @@ export function createTopicBoard({home,accounts,collect,send,redact}) {
       if (typeof id!=='string'||!xReadAccountId.test(id)) invalid('请选择独立 X 账号');
       const selected=accounts().find(a=>a.id===id);
       if (!selected?.handle) throw xReadError('LOGIN_REQUIRED','所选账号未确认登录，请先到账号与采集核对',409);
+      if (req.method==='GET' && url.searchParams.get('status')==='1' && schedule)
+        return send(res,200,{accountId:id,plan:schedule.status(id)});
       let state=store.load(id,selected.handle);
-      if (body.op==='scan'||body.op==='review') {
-        const {input,source}=request(body,state);
-        const response=await collect(input);
-        if (response.accountId!==id || response.handle!==selected.handle ||
-            !accounts().some(a=>a.id===id&&a.handle===selected.handle))
-          throw xReadError('ACCOUNT_CHANGED','账号已变更，本批结果未入库',409);
-        // Reload after Chrome returns so concurrent notes and assignments survive.
-        state=store.capture(response,source);
-      } else if (body.op!=='list') state=store.change(id,selected.handle,body);
-      return send(res,200,present(state));
+      if (body.op==='scan'||body.op==='review') state=await run(body,state);
+      else if(body.op==='schedule' && schedule) schedule.configure(state,body);
+      else if(body.op!=='list') state=store.change(id,selected.handle,body);
+      const plan=schedule?.status(id);
+      return send(res,200,{...present(state),plan});
     } catch (e) {
       const known=Number.isInteger(e.status)&&e.status>=400&&e.status<600;
       return send(res,known?e.status:500,{code:known?e.code:'TOPICS_ERROR',
         error:known?redact(e.message):'选题数据读取或保存失败，请检查本机文件。',needsAttention:!!e.needsAttention});
     }
-  };
+  }
+  return Object.assign(handle,{tick:schedule?.tick});
 }

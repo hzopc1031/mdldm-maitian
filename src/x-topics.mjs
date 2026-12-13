@@ -59,7 +59,7 @@ export function createTopicStore(home) {
     } finally { fs.rmSync(tmp,{force:true}); }
     return state;
   }
-  function capture(response, source) {
+  function capture(response, source, {automatic=false}={}) {
     const {accountId,handle,posts}=response;
     const state=load(accountId,handle);
     const at=dates(response.sampledAt);
@@ -115,11 +115,11 @@ export function createTopicStore(home) {
       post.history.push(sample);
       if (post.history.length>32) post.history.splice(1,1);
     }
-    if (!['links','review'].includes(source.source) && (added||updated)) {
+    if (!automatic && !['links','review'].includes(source.source) && (added||updated)) {
       state.sources=[source,...state.sources.filter(s=>s.source!==source.source ||
         s.query!==source.query || s.listUrl!==source.listUrl)].slice(0,8);
     }
-    state.runs.unshift({at,source:source.source,scanned:response.scanned??posts.length,added,merged,updated});
+    state.runs.unshift({at,source:source.source,...(automatic?{automatic:true,missed:response.missed||0}:{}),scanned:response.scanned??posts.length,added,merged,updated});
     state.runs.length=Math.min(state.runs.length,50);
     // Only expire old unassigned material. Never discard kept topics, manual groups or notes.
     state.topics=state.topics.filter(t=>t.owner!=='open'||t.note||t.title||t.separate||t.manual||
@@ -128,7 +128,10 @@ export function createTopicStore(home) {
   }
   function change(id,handle,body) {
     const state=load(id,handle);
-    if (body.revision!==state.revision) conflict();
+    // A new sample can arrive during an edit. A newer human edit must still win.
+    const samplingOnly=body.op==='save' && Number.isSafeInteger(body.revision) && body.revision>=0 &&
+      body.revision<state.revision && body.editRevision===(state.editRevision??0);
+    if (body.revision!==state.revision && !samplingOnly) conflict();
     const t=state.topics.find(t=>t.id===body.topicId);
     if (!t) conflict();
     if (body.op==='save') {
@@ -149,6 +152,7 @@ export function createTopicStore(home) {
       const [post]=t.posts.splice(i,1);
       state.topics.push({id:post.id,title:'',note:'',owner:'open',posts:[post],separate:true});
     } else bad('未知选题操作');
+    state.editRevision=(state.editRevision??0)+1;
     return write(state);
   }
   return {load,capture,change};

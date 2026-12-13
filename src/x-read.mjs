@@ -116,12 +116,13 @@ export function confirmedParent(view, root, focus) {
   return thread.at(-2).url;
 }
 
-export async function readX(operation, input, scoped, handle, { browser, topicCards = false } = {}) {
+export async function readX(operation, input, scoped, handle, { browser, topicCards = false, automatic = false } = {}) {
   const account = handle.toLowerCase();
   const started = Date.now();
-  const budget = 116_000;
+  const budget = automatic ? 50_000 : 116_000;
   const remaining = () => budget - (Date.now() - started);
   const browserOptions = operation === 'profiles' ? { xReadOnly: true, xReadProfileHandles: input.handles } : { xReadOnly: true };
+  if (automatic) browserOptions.requireIdle=true;
   try {
     const withBrowser = browser ?? (await import('./l1-browser.mjs')).withL1Browser;
     return await withBrowser(scoped, async page => {
@@ -204,8 +205,15 @@ export async function readX(operation, input, scoped, handle, { browser, topicCa
         }
         const posts = [];
         for (const target of input.postUrls) {
+          if (automatic && remaining()<15000) break;
           await open(target.url);
-          const view = await snapshot(target.url, v => v.cards.some(a => ofTarget(a, target)));
+          let view;
+          try { view=await snapshot(target.url, v => v.cards.some(a => ofTarget(a, target))); }
+          catch(error) {
+            if (automatic && error.code==='X_PAGE_UNAVAILABLE') continue;
+            throw error;
+          }
+          if (!view && automatic) continue;
           if (!view) attention('X_POST_UNAVAILABLE', '未读到指定公开帖：' + target.url, 422);
           const card = view.cards.find(a => ofTarget(a, target));
           const fields = { url: target.url, createdAt: utc(card.createdAt) };
@@ -216,7 +224,9 @@ export async function readX(operation, input, scoped, handle, { browser, topicCa
               ad, metrics: xReadMetrics(card), observedAt: sampledAt() });
           } else posts.push({ ...fields, ...xReadMetrics(card) });
         }
-        return { sampledAt: sampledAt(), ...(input.includeProfile ? { profile } : {}), posts };
+        if (automatic && !posts.length) attention('X_POST_UNAVAILABLE','没有可比的公开帖读数',422);
+        return { sampledAt: sampledAt(), ...(input.includeProfile ? { profile } : {}), posts,
+          ...(automatic?{missed:input.postUrls.length-posts.length}:{}) };
       }
 
       if (operation === 'feed') {
@@ -244,7 +254,7 @@ export async function readX(operation, input, scoped, handle, { browser, topicCa
               metrics, hasMedia, isRetweet, isReply, isTruncated, alreadyRepliedByAccount: replyFlag(card),
               ...(topicCards && card.articleTitle ? {articleTitle: card.articleTitle} : {}) });
           }
-          if (view.empty || candidates.size >= input.limit || scroll === 8 || !await page.evaluate(scrollXRead)) break;
+          if ((automatic && remaining()<12000) || view.empty || candidates.size >= input.limit || scroll === 8 || !await page.evaluate(scrollXRead)) break;
           await wait(450);
           view = await snapshot(input.url, accepted);
           if (!view) attention('X_FEED_UNAVAILABLE', '时间线滚动后未返回可核验的数据');
@@ -308,7 +318,7 @@ export async function readX(operation, input, scoped, handle, { browser, topicCa
       return { sampledAt: sampledAt(), posts };
     }, 'x', browserOptions);
   } catch (error) {
-    if (error.needsAttention) throw error;
+    if (error.needsAttention || (automatic && error.code==='BUSY')) throw error;
     attention('X_BROWSER_UNAVAILABLE', 'X 专用浏览器或页面读取失败：' + error.message, 503);
   }
 }
