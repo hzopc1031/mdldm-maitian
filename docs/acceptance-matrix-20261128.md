@@ -108,3 +108,15 @@ Liu 明确授权公开发一条实测。使用生产麦田 `5eb59a5`，等待既
 - Suki 的三时段第一行取本轮北京时间日期，其他段落、标签、运行键防重保留。9 个离线预览覆盖三时段、跨月、无效日期拒绝。已经按备份哈希写回 Suki 原脚本和交接；本轮不触发定时。日常内容仍应避免实质重复。[预览结果](../../evidence/suki-stall-incident-20261129/template-previews.json) · [写回证明](../../evidence/suki-stall-incident-20261129/suki-installed.json)。
 - 对新 X 稿件查重时返回 `409 DUPLICATE_CONTENT`，不把既有准备编号绑定给新稿。历史误关联在稿件与状态页显示失败和未提交；底层旧准备记录及公开链接保留，误关联稿不能继续提交。正式重启后原午摊今天为 `failed`、`submitted:false`，昨天仍为 `published` 且原操作次数 1，早摊原 `unknown` 保留。[正式读回](../../evidence/suki-stall-incident-20261129/real-after-view.json) · [部署回执](../../evidence/publish-redesign-20261123/maintenance-20261129-195250-033.json)。
 - 生产中 8 个回复框失败均有目标快照且 `mayHaveSent:false`，旧回执不分缺编辑框与预览不符等原因。新判据允许共用外层回复对话框里唯一且严格匹配的预览，记录缺框、预览不符、出现已有文案等具体原因。真实隔离 Chrome 通过了外层预览配内层空编辑框、错目标/账号/预览拒绝。此为已证实的页面结构缺陷和测试覆盖，尚无证据说明 8 个外部页面当时都采用此结构。无新发、无补评与候选扩量。[浏览器原图及结果](../../evidence/suki-stall-incident-20261129/browser-comments/results.json) · [41 项本地回归](../../evidence/suki-stall-incident-20261129/final-selftests/results.json)。
+
+## 2026-12-13 Mac 专用工作台数据接入
+
+代码 `74c0d80`，北京时间 10:09–10:17。验收由 Codex 在 18787 和隔离副本上执行。[本机证据](../../evidence/mac-dashboard-20261213/执行记录.md)位于项目外层，业务数据库和配置不进 Git。
+
+| 操作 | 预期 | 实际 |
+| --- | --- | --- |
+| 在隔离数据库重复导入发布回执，模拟审核变化和缺值 | 作品去重、未通过排除、零值保留 | 通过，verified/results.log 全部 15 组通过 |
+| 从部署前副本启动服务，分别模拟 win32、切换端口、关闭开关 | 均不导入、启用调度或覆盖原账号 | 通过，scope-simwin.log、scope-alternate.log、scope-off.log。未在 Windows 真机实测 |
+| 正式主账号打开作品库、日历、统计和首篇笔记详情 | 同一作品只计一次，日期、指标和平台对应 | 通过，初始 185 篇，12 月 13 日 08:00 的笔记浏览为零，4 篇未通过单列 |
+| 正式页面切换 3 个 X 账号并恢复主账号 | 作品、评论及粉丝按账号隔离 | 通过，评论数与后台一致，已采集到的流量可见。见 verify-second.log |
+| 10:12–10:18 正式启用后台调度并回读 | 已绑定账号逐个采集，复用专用小红书流程，原记录保留 | 本轮补采成功，三组 X 和小红书均有实测数据，平台实际 13 篇 X 中 12 篇有浏览量，主账号和小红书合计显示 74 篇有浏览数据。见 final-read.log、final-check.log。实际零点自然触发尚未到时 |
