@@ -2,6 +2,8 @@
 # This listener does not share the Index Atlas web server or its upstream.
 {
 	admin off
+	# IP clients can omit SNI when the public IP differs from the listening address.
+	default_sni {$MAITIAN_VIEW_HOST}
 	auto_https disable_redirects
 	servers {
 		protocols h1 h2
